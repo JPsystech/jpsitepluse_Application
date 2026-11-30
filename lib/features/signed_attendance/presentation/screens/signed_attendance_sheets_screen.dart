@@ -42,6 +42,20 @@ class _SignedAttendanceSheetsScreenState extends State<SignedAttendanceSheetsScr
 
   void _notice(String text) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
 
+  String _uploadErrorMessage(DioException error) {
+    final data = error.response?.data;
+    if (data is Map) {
+      final detail = data['detail'] ?? data['message'] ?? (data['error'] is Map ? data['error']['message'] : null);
+      if (detail is String && detail.trim().isNotEmpty) return detail.trim();
+      if (detail is List && detail.isNotEmpty) {
+        final messages = detail.map((item) => item is Map && item['msg'] != null ? item['msg'].toString() : item.toString()).where((message) => message.trim().isNotEmpty);
+        if (messages.isNotEmpty) return messages.join('\n');
+      }
+    }
+    final statusCode = error.response?.statusCode;
+    return statusCode == null ? 'Upload could not reach the server. Please check your connection and try again.' : 'Upload failed (HTTP $statusCode). Please try again.';
+  }
+
   Future<void> _load() async {
     setState(() => _loading = true);
     try {
@@ -101,7 +115,7 @@ class _SignedAttendanceSheetsScreenState extends State<SignedAttendanceSheetsScr
       await _load();
       return true;
     } on DioException catch (error) {
-      _notice(error.response?.data is Map ? '${error.response?.data['detail']}' : 'Upload failed.');
+      _notice(_uploadErrorMessage(error));
       return false;
     } finally {
       if (mounted) setState(() => _saving = false);
