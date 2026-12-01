@@ -18,7 +18,7 @@ class SignedAttendanceSheetsScreen extends StatefulWidget {
 
 class _SignedAttendanceSheetsScreenState extends State<SignedAttendanceSheetsScreen> {
   final _remarks = TextEditingController();
-  DateTime _month = DateTime(DateTime.now().year, DateTime.now().month);
+  DateTime _month = _latestUploadableMonth();
   List<Map<String, dynamic>> _projects = [];
   List<Map<String, dynamic>> _sheets = [];
   String? _projectId;
@@ -27,6 +27,11 @@ class _SignedAttendanceSheetsScreenState extends State<SignedAttendanceSheetsScr
   bool _saving = false;
 
   String get _monthKey => DateFormat('yyyy-MM').format(_month);
+
+  static DateTime _latestUploadableMonth() {
+    final now = DateTime.now();
+    return DateTime(now.year, now.month - (now.day < 20 ? 1 : 0));
+  }
 
   @override
   void initState() {
@@ -78,7 +83,8 @@ class _SignedAttendanceSheetsScreenState extends State<SignedAttendanceSheetsScr
   }
 
   Future<void> _chooseMonth() async {
-    final picked = await showAppDatePicker(context: context, initialDate: _month, firstDate: DateTime(2020), lastDate: DateTime.now().add(const Duration(days: 366)));
+    final latestMonth = _latestUploadableMonth();
+    final picked = await showAppDatePicker(context: context, initialDate: _month, firstDate: DateTime(2020), lastDate: DateTime(latestMonth.year, latestMonth.month + 1, 0));
     if (picked == null) return;
     _month = DateTime(picked.year, picked.month);
     await _load();
