@@ -18,7 +18,8 @@ class SignedAttendanceSheetsScreen extends StatefulWidget {
 
 class _SignedAttendanceSheetsScreenState extends State<SignedAttendanceSheetsScreen> {
   final _remarks = TextEditingController();
-  DateTime _month = _latestUploadableMonth();
+  DateTime _month = _currentMonth();
+  DateTime _latestUploadableMonth = _currentMonth();
   List<Map<String, dynamic>> _projects = [];
   List<Map<String, dynamic>> _sheets = [];
   String? _projectId;
@@ -28,9 +29,15 @@ class _SignedAttendanceSheetsScreenState extends State<SignedAttendanceSheetsScr
 
   String get _monthKey => DateFormat('yyyy-MM').format(_month);
 
-  static DateTime _latestUploadableMonth() {
+  static DateTime _currentMonth() {
     final now = DateTime.now();
-    return DateTime(now.year, now.month - (now.day < 20 ? 1 : 0));
+    return DateTime(now.year, now.month);
+  }
+
+  static DateTime? _monthFromApi(dynamic value) {
+    if (value is! String) return null;
+    final parsed = DateTime.tryParse(value);
+    return parsed == null ? null : DateTime(parsed.year, parsed.month);
   }
 
   @override
@@ -65,6 +72,12 @@ class _SignedAttendanceSheetsScreenState extends State<SignedAttendanceSheetsScr
     setState(() => _loading = true);
     try {
       final dio = await ApiClient.instance.dio;
+      final eligibilityResponse = await dio.get('/api/v1/engineer/signed-attendance-sheets/upload-eligibility');
+      final latestMonth = _monthFromApi(eligibilityResponse.data is Map ? eligibilityResponse.data['latest_uploadable_month'] : null);
+      if (latestMonth != null) {
+        _latestUploadableMonth = latestMonth;
+        if (_month.isAfter(latestMonth)) _month = latestMonth;
+      }
       final responses = await Future.wait([
         dio.get('/api/v1/engineer/signed-attendance-sheets'),
         dio.get('/api/v1/engineer/signed-attendance-sheets/eligible-projects', queryParameters: {'attendance_month': _monthKey}),
@@ -83,8 +96,7 @@ class _SignedAttendanceSheetsScreenState extends State<SignedAttendanceSheetsScr
   }
 
   Future<void> _chooseMonth() async {
-    final latestMonth = _latestUploadableMonth();
-    final picked = await showAppDatePicker(context: context, initialDate: _month, firstDate: DateTime(2020), lastDate: DateTime(latestMonth.year, latestMonth.month + 1, 0));
+    final picked = await showAppDatePicker(context: context, initialDate: _month, firstDate: DateTime(2020), lastDate: DateTime(_latestUploadableMonth.year, _latestUploadableMonth.month + 1, 0));
     if (picked == null) return;
     _month = DateTime(picked.year, picked.month);
     await _load();
