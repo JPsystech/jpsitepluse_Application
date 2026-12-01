@@ -70,6 +70,11 @@ class _TdsCertificatesScreenState extends State<TdsCertificatesScreen> {
   }
 
   String _period(Map<String, dynamic> certificate) {
+    final periodMonth = DateTime.tryParse(certificate['period_month']?.toString() ?? '');
+    if (periodMonth != null) {
+      const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+      return '${months[periodMonth.month - 1]} ${periodMonth.year}';
+    }
     final year = certificate['financial_year']?.toString() ?? '';
     final quarter = certificate['quarter']?.toString();
     return quarter == null || quarter.isEmpty ? 'Financial year $year' : 'Financial year $year  •  $quarter';
@@ -131,14 +136,15 @@ class _TdsCertificatesScreenState extends State<TdsCertificatesScreen> {
                         _StatusCard(
                           icon: Icons.folder_open_outlined,
                           title: 'No certificates yet',
-                          message: 'Your Form 16 and Form 16A certificates will appear here once they are published.',
+                          message: 'Your Form 16, Form 16A, and monthly Form 131 receipts will appear here once they are published.',
                           actionLabel: 'Refresh',
                           onAction: _refresh,
                         )
                       else
                         ...rows.map((item) {
                           final certificate = Map<String, dynamic>.from(item as Map);
-                          final type = certificate['certificate_type']?.toString().replaceAll('_', ' ') ?? 'TDS Certificate';
+                          final certificateType = certificate['certificate_type']?.toString();
+                          final type = certificateType == 'FORM_131' ? 'Form 131 receipt' : certificateType?.replaceAll('_', ' ') ?? 'TDS Certificate';
                           return Padding(
                             padding: const EdgeInsets.only(bottom: 12),
                             child: _CertificateCard(

@@ -90,16 +90,18 @@ class SessionStore {
     } catch (_) {}
   }
 
-  static Future<void> clear() async {
+  static Future<void> clear({bool unregisterFcmToken = true}) async {
     try {
       await PersistentBackgroundTrackingService.stopTracking();
     } catch (_) {}
     try {
       await NotificationService.instance.cancelActiveShiftNotification();
     } catch (_) {}
-    try {
-      await NotificationService.instance.unregisterToken();
-    } catch (_) {}
+    if (unregisterFcmToken) {
+      try {
+        await NotificationService.instance.unregisterToken();
+      } catch (_) {}
+    }
     await _clearStorage();
   }
 
@@ -115,7 +117,9 @@ class SessionStore {
   static Future<void> expireSession([String? reason]) async {
     sessionExpired = true;
     expiredReason = reason;
-    await clear();
+    // The bearer token has already been rejected.  Do not make an additional
+    // authenticated FCM-unregister request with that same invalid token.
+    await clear(unregisterFcmToken: false);
   }
 
   static Future<Engineer?> syncProfile() async {
