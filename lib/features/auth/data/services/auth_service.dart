@@ -84,7 +84,18 @@ class AuthService {
           }
         }
       }
-      throw AuthException('Login failed: ${e.message}');
+      switch (e.type) {
+        case DioExceptionType.connectionTimeout:
+        case DioExceptionType.sendTimeout:
+        case DioExceptionType.receiveTimeout:
+          throw AuthException('The server took too long to respond. Check the internet connection and try again.');
+        case DioExceptionType.connectionError:
+          throw AuthException('Unable to reach the server. Check the internet connection or workspace URL and try again.');
+        case DioExceptionType.badCertificate:
+          throw AuthException('A secure connection to the server could not be verified. Check the phone date and time, then try again.');
+        default:
+          throw AuthException('Login could not be completed. Please try again.');
+      }
     }
   }
 
