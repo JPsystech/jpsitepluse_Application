@@ -6,9 +6,11 @@ class AuthSessionModel extends AuthSession {
 
   AuthSessionModel({
     required super.token,
+    super.refreshToken = '',
     required super.engineer,
     required super.mustChangePassword,
     required super.expiresAtMs,
+    super.refreshExpiresAtMs,
     super.hasMpin = false,
     this.acceptedTerms = false,
   }) : super(acceptedTerms: acceptedTerms);

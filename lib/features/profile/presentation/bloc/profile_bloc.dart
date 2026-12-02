@@ -13,7 +13,7 @@ class ProfileBloc extends Bloc<ProfileEvent, ProfileState> {
 
   Future<void> _onProfileLogoutRequested(
       ProfileLogoutRequested event, Emitter<ProfileState> emit) async {
-    await SessionStore.clear();
+    await SessionStore.logout();
     // Do not clear offline cache or queues here so MPIN login can restore them
     emit(ProfileLogoutSuccess());
   }

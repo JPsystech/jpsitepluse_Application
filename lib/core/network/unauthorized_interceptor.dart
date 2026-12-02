@@ -24,6 +24,9 @@ class UnauthorizedInterceptor extends Interceptor {
     '/api/v1/engineer/change-password',
     '/api/v1/engineer/reset-mpin',
     '/api/v1/engineer/login',
+    '/api/v1/engineer/login-mpin',
+    '/api/v1/engineer/refresh',
+    '/api/v1/engineer/logout',
   };
 
   static bool _isExcluded(RequestOptions options) {
@@ -42,6 +45,23 @@ class UnauthorizedInterceptor extends Interceptor {
 
         if (hasActiveSession && !_isHandlingUnauthorized) {
           _isHandlingUnauthorized = true;
+
+          // The access token is intentionally short-lived. Before ending the
+          // session, rotate the secure refresh session and retry this request.
+          final refreshed = await SessionStore.refreshAccessToken();
+          if (refreshed) {
+            _isHandlingUnauthorized = false;
+            final freshToken = SessionStore.current?.token;
+            if (freshToken != null && freshToken.isNotEmpty) {
+              err.requestOptions.headers['Authorization'] = 'Bearer $freshToken';
+              try {
+                final client = await Dio().fetch(err.requestOptions);
+                return handler.resolve(client);
+              } catch (_) {
+                // Continue to normal expiry handling below.
+              }
+            }
+          }
 
           // Parse the reason for the snackbar message.
           // The backend sends {"detail": "..."} but the mobile error-handling

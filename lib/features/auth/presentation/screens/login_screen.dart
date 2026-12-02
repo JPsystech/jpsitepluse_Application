@@ -51,7 +51,6 @@ class _LoginScreenViewState extends State<LoginScreenView> {
   final passwordCtrl = TextEditingController();
   final serverUrlCtrl = TextEditingController();
 
-  bool rememberMe = false;
   bool obscurePassword = true;
   String? error;
   String? vendorCodeError;
@@ -105,13 +104,12 @@ class _LoginScreenViewState extends State<LoginScreenView> {
   Future<void> _loadSavedVendorCode({bool wasForceExpired = false}) async {
     final prefs = await SharedPreferences.getInstance();
     final savedCode = prefs.getString("sitepulse_engineer_vendor_code");
-    final savedRememberMe = prefs.getBool("sitepulse_remember_me") ?? false;
+    await prefs.remove("sitepulse_remember_me");
     final creds = await CredentialStore.getCredentials();
 
     if (mounted) {
       setState(() {
-        rememberMe = savedRememberMe;
-        if (savedRememberMe && creds != null && creds['empCode'] != null && creds['empCode']!.isNotEmpty) {
+        if (creds != null && creds['empCode'] != null && creds['empCode']!.isNotEmpty) {
           empCodeCtrl.text = creds['empCode']!;
         }
       });
@@ -346,51 +344,35 @@ class _LoginScreenViewState extends State<LoginScreenView> {
       }
     }
     if (isValid) {
-      // A valid MPIN creates a new server session. It must not depend on an
-      // old access token still being present on the device.
-      final credentials = await CredentialStore.getCredentials();
-      if (credentials != null) {
+      // MPIN is a local device unlock. It can use a stored refresh session but
+      // cannot create or extend one after the remembered period has ended.
+      if (SessionStore.current != null) {
         try {
-          final freshSession = await AuthService().loginWithMpin(
-            companyCode: credentials['vendorCode']!,
-            empCode: credentials['empCode']!,
-            mpin: _pin,
-            deviceId: await SessionStore.getDeviceId(),
-          );
-          await SessionStore.set(freshSession);
-          await OfflineSessionCache.save(freshSession);
+          final refreshed = await SessionStore.refreshAccessToken();
+          if (!refreshed) throw StateError('Saved session expired');
           if (mounted) {
             Navigator.of(context)
                 .pushNamedAndRemoveUntil(AppRoutes.app, (route) => false);
           }
           return;
-        } on DioException catch (e) {
-          // Only a connection failure may use the encrypted offline cache.
-          if (e.response == null) {
-            final offlineSession = await OfflineSessionCache.get();
-            if (offlineSession != null && !SessionStore.isExpired(offlineSession)) {
-              await SessionStore.set(offlineSession);
-              if (mounted) {
-                Navigator.of(context).pushNamedAndRemoveUntil(
-                    AppRoutes.app, (route) => false);
-              }
-              return;
-            }
+        } catch (e) {
+          // Offline use remains available only while the encrypted cached
+          // session has not reached its refresh-session expiry.
+          final offlineSession = await OfflineSessionCache.get();
+          if (offlineSession != null && !SessionStore.isExpired(offlineSession)) {
+            await SessionStore.set(offlineSession);
             if (mounted) {
-              setState(() {
-                error = 'You are offline and no saved session is available.';
-                _pin = '';
-                isAutoLoggingIn = false;
-              });
+              Navigator.of(context)
+                  .pushNamedAndRemoveUntil(AppRoutes.app, (route) => false);
             }
             return;
           }
-        } catch (e) {
           if (mounted) {
             setState(() {
-              error = e.toString().replaceFirst('AuthException: ', '');
+              error = 'Your saved session has expired. Please sign in with your password.';
               _pin = '';
               isAutoLoggingIn = false;
+              isMpinMode = false;
             });
           }
           return;
@@ -590,15 +572,11 @@ class _LoginScreenViewState extends State<LoginScreenView> {
       );
     }
 
-    SharedPreferences.getInstance().then((prefs) {
-      prefs.setBool("sitepulse_remember_me", rememberMe);
-    });
-
     context.read<AuthBloc>().add(LoginRequested(
       vendorCode: vendor,
       empCode: normalizedEmp,
       password: pass,
-      rememberMe: rememberMe,
+      rememberMe: true,
     ));
   }
 
@@ -1280,37 +1258,10 @@ class _LoginScreenViewState extends State<LoginScreenView> {
         const SizedBox(height: 16),
         BlocBuilder<AuthBloc, AuthState>(
           builder: (context, state) {
-            final isSubmitting = state is AuthLoading;
             return Wrap(
               alignment: WrapAlignment.spaceBetween,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    SizedBox(
-                      height: 24,
-                      width: 24,
-                      child: Checkbox(
-                        value: rememberMe,
-                        onChanged: isSubmitting
-                            ? null
-                            : (v) => setState(() => rememberMe = v ?? false),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      "Remember me",
-                      style: textTheme.bodyMedium?.copyWith(
-                        fontWeight: FontWeight.w600,
-                        color: cs.onSurface,
-                      ),
-                    ),
-                  ],
-                ),
                 TextButton(
                   onPressed: () {
                     showDialog(

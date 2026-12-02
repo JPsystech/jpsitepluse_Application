@@ -24,7 +24,10 @@ class SessionStore {
   static const String _key = "sitepulse_engineer_session";
 
   static bool isExpired(AuthSession session) {
-    final expMs = session.expiresAtMs;
+    // A valid refresh session can obtain a new short-lived access token.
+    // Older sessions, created before refresh sessions existed, fall back to
+    // their access-token expiry.
+    final expMs = session.refreshExpiresAtMs ?? session.expiresAtMs;
     return expMs != null && DateTime.now().millisecondsSinceEpoch >= expMs;
   }
 
@@ -79,6 +82,9 @@ class SessionStore {
       if (wroteSecure) {
         final prefs = await SharedPreferences.getInstance();
         await prefs.remove(_key);
+        // Keep the encrypted offline fallback in sync when a refresh token is
+        // rotated, otherwise it would hold a token the server has revoked.
+        await OfflineSessionCache.save(session);
       } else {
         await _clearStorage();
         throw StateError("Secure storage is unavailable. Please sign in again.");
@@ -105,6 +111,23 @@ class SessionStore {
     await _clearStorage();
   }
 
+  /// Explicit logout revokes the current refresh session on the server before
+  /// removing the locally protected tokens. A network failure still logs out
+  /// locally; the session will naturally expire if the server cannot be reached.
+  static Future<void> logout() async {
+    final refreshToken = current?.refreshToken.trim() ?? '';
+    if (refreshToken.isNotEmpty) {
+      try {
+        final client = await ApiClient.instance.dio;
+        await client.post(
+          '/api/v1/engineer/logout',
+          data: {'refresh_token': refreshToken},
+        );
+      } catch (_) {}
+    }
+    await clear();
+  }
+
   static Future<void> _clearStorage() async {
     current = null;
     notifier.value = null;
@@ -120,6 +143,35 @@ class SessionStore {
     // The bearer token has already been rejected.  Do not make an additional
     // authenticated FCM-unregister request with that same invalid token.
     await clear(unregisterFcmToken: false);
+  }
+
+  /// Rotates the device refresh session and replaces the short-lived bearer
+  /// token. Returns false when the user must authenticate again.
+  static Future<bool> refreshAccessToken() async {
+    final session = current;
+    if (session == null || session.refreshToken.trim().isEmpty) return false;
+    try {
+      final client = await ApiClient.instance.dio;
+      final response = await client.post(
+        '/api/v1/engineer/refresh',
+        data: {'refresh_token': session.refreshToken},
+      );
+      final data = response.data;
+      if (response.statusCode != 200 || data is! Map) return false;
+      final accessToken = (data['access_token'] as String?)?.trim() ?? '';
+      final refreshToken = (data['refresh_token'] as String?)?.trim() ?? '';
+      if (accessToken.isEmpty || refreshToken.isEmpty) return false;
+      await set(session.copyWith(
+        token: accessToken,
+        refreshToken: refreshToken,
+        expiresAtMs: (data['expires_at_ms'] as num?)?.toInt(),
+        refreshExpiresAtMs:
+            (data['refresh_expires_at_ms'] as num?)?.toInt(),
+      ));
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   static Future<Engineer?> syncProfile() async {

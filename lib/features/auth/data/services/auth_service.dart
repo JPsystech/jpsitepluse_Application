@@ -65,9 +65,11 @@ class AuthService {
       if (response.statusCode == 200) {
         return AuthSessionModel(
           token: response.data['access_token'] ?? "",
+          refreshToken: response.data['refresh_token'] ?? "",
           engineer: Engineer.fromJson(response.data['engineer']),
           mustChangePassword: response.data['must_change_password'] ?? false,
           expiresAtMs: response.data['expires_at_ms'],
+          refreshExpiresAtMs: response.data['refresh_expires_at_ms'],
           hasMpin: response.data['has_mpin'] ?? false,
           acceptedTerms: response.data['accepted_terms'] ?? false,
         );
@@ -150,9 +152,11 @@ class AuthService {
       });
       return AuthSessionModel(
         token: response.data['access_token'] ?? '',
+        refreshToken: response.data['refresh_token'] ?? '',
         engineer: Engineer.fromJson(response.data['engineer']),
         mustChangePassword: response.data['must_change_password'] ?? false,
         expiresAtMs: response.data['expires_at_ms'],
+        refreshExpiresAtMs: response.data['refresh_expires_at_ms'],
         hasMpin: response.data['has_mpin'] ?? true,
         acceptedTerms: response.data['accepted_terms'] ?? false,
       );

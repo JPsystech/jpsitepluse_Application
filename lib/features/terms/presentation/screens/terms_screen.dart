@@ -41,7 +41,7 @@ class _TermsViewState extends State<_TermsView> {
             icon: const Icon(Icons.logout_rounded),
             tooltip: "Log out",
             onPressed: () async {
-              await SessionStore.clear();
+              await SessionStore.logout();
               if (context.mounted) {
                 Navigator.of(context).pushNamedAndRemoveUntil(AppRoutes.login, (_) => false);
               }
