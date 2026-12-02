@@ -5,9 +5,9 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:sitepulse_engineer/core/network/api_client.dart';
-import 'package:sitepulse_engineer/shared/widgets/app_form_fields.dart';
 import 'package:sitepulse_engineer/shared/widgets/app_date_picker.dart';
 import 'package:sitepulse_engineer/shared/widgets/app_file_upload_card.dart';
+import 'package:sitepulse_engineer/shared/widgets/app_form_fields.dart';
 
 class SignedAttendanceSheetsScreen extends StatefulWidget {
   const SignedAttendanceSheetsScreen({super.key});
@@ -25,6 +25,7 @@ class _SignedAttendanceSheetsScreenState extends State<SignedAttendanceSheetsScr
   String? _projectId;
   PlatformFile? _file;
   bool _loading = true;
+  bool _hasError = false;
   bool _saving = false;
 
   String get _monthKey => DateFormat('yyyy-MM').format(_month);
@@ -52,7 +53,10 @@ class _SignedAttendanceSheetsScreenState extends State<SignedAttendanceSheetsScr
     super.dispose();
   }
 
-  void _notice(String text) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  void _notice(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
 
   String _uploadErrorMessage(DioException error) {
     final data = error.response?.data;
@@ -60,35 +64,56 @@ class _SignedAttendanceSheetsScreenState extends State<SignedAttendanceSheetsScr
       final detail = data['detail'] ?? data['message'] ?? (data['error'] is Map ? data['error']['message'] : null);
       if (detail is String && detail.trim().isNotEmpty) return detail.trim();
       if (detail is List && detail.isNotEmpty) {
-        final messages = detail.map((item) => item is Map && item['msg'] != null ? item['msg'].toString() : item.toString()).where((message) => message.trim().isNotEmpty);
+        final messages = detail
+            .map((item) => item is Map && item['msg'] != null ? item['msg'].toString() : item.toString())
+            .where((message) => message.trim().isNotEmpty);
         if (messages.isNotEmpty) return messages.join('\n');
       }
     }
     final statusCode = error.response?.statusCode;
-    return statusCode == null ? 'Upload could not reach the server. Please check your connection and try again.' : 'Upload failed (HTTP $statusCode). Please try again.';
+    return statusCode == null
+        ? 'Upload could not reach the server. Please check your connection and try again.'
+        : 'Upload failed (HTTP $statusCode). Please try again.';
   }
 
   Future<void> _load() async {
-    setState(() => _loading = true);
+    setState(() {
+      _loading = true;
+      _hasError = false;
+    });
     try {
       final dio = await ApiClient.instance.dio;
       final eligibilityResponse = await dio.get('/api/v1/engineer/signed-attendance-sheets/upload-eligibility');
-      final latestMonth = _monthFromApi(eligibilityResponse.data is Map ? eligibilityResponse.data['latest_uploadable_month'] : null);
+      final latestMonth = _monthFromApi(
+        eligibilityResponse.data is Map ? eligibilityResponse.data['latest_uploadable_month'] : null,
+      );
       if (latestMonth != null) {
         _latestUploadableMonth = latestMonth;
         if (_month.isAfter(latestMonth)) _month = latestMonth;
       }
       final responses = await Future.wait([
         dio.get('/api/v1/engineer/signed-attendance-sheets'),
-        dio.get('/api/v1/engineer/signed-attendance-sheets/eligible-projects', queryParameters: {'attendance_month': _monthKey}),
+        dio.get(
+          '/api/v1/engineer/signed-attendance-sheets/eligible-projects',
+          queryParameters: {'attendance_month': _monthKey},
+        ),
       ]);
       if (!mounted) return;
       setState(() {
-        _sheets = (responses[0].data as List).whereType<Map>().map((item) => Map<String, dynamic>.from(item)).toList();
-        _projects = (responses[1].data as List).whereType<Map>().map((item) => Map<String, dynamic>.from(item)).toList();
+        _sheets = (responses[0].data as List)
+            .whereType<Map>()
+            .map((item) => Map<String, dynamic>.from(item))
+            .toList();
+        _projects = (responses[1].data as List)
+            .whereType<Map>()
+            .map((item) => Map<String, dynamic>.from(item))
+            .toList();
         if (!_projects.any((project) => project['id'] == _projectId)) _projectId = null;
       });
     } catch (_) {
+      if (mounted) {
+        setState(() => _hasError = true);
+      }
       _notice('Could not load signed attendance sheets.');
     } finally {
       if (mounted) setState(() => _loading = false);
@@ -96,14 +121,23 @@ class _SignedAttendanceSheetsScreenState extends State<SignedAttendanceSheetsScr
   }
 
   Future<void> _chooseMonth() async {
-    final picked = await showAppDatePicker(context: context, initialDate: _month, firstDate: DateTime(2020), lastDate: DateTime(_latestUploadableMonth.year, _latestUploadableMonth.month + 1, 0));
+    final picked = await showAppDatePicker(
+      context: context,
+      initialDate: _month,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(_latestUploadableMonth.year, _latestUploadableMonth.month + 1, 0),
+    );
     if (picked == null) return;
     _month = DateTime(picked.year, picked.month);
     await _load();
   }
 
   Future<void> _chooseFile() async {
-    final picked = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: const ['pdf', 'jpg', 'jpeg', 'png'], withData: true);
+    final picked = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: const ['pdf', 'jpg', 'jpeg', 'png'],
+      withData: true,
+    );
     if (picked == null) return;
     final file = picked.files.single;
     if (file.size > 10 * 1024 * 1024) return _notice('Files must be 10 MB or smaller.');
@@ -118,14 +152,25 @@ class _SignedAttendanceSheetsScreenState extends State<SignedAttendanceSheetsScr
     setState(() => _saving = true);
     try {
       final ext = _file!.name.split('.').last.toLowerCase();
-      final contentType = ext == 'pdf' ? 'application/pdf' : ext == 'png' ? 'image/png' : 'image/jpeg';
+      final contentType = ext == 'pdf'
+          ? 'application/pdf'
+          : ext == 'png'
+              ? 'image/png'
+              : 'image/jpeg';
       final dio = await ApiClient.instance.dio;
-      await dio.post('/api/v1/engineer/signed-attendance-sheets', data: FormData.fromMap({
-        'project_id': _projectId,
-        'attendance_month': _monthKey,
-        'remarks': _remarks.text.trim(),
-        'file': MultipartFile.fromBytes(_file!.bytes! as Uint8List, filename: _file!.name, contentType: DioMediaType.parse(contentType)),
-      }));
+      await dio.post(
+        '/api/v1/engineer/signed-attendance-sheets',
+        data: FormData.fromMap({
+          'project_id': _projectId,
+          'attendance_month': _monthKey,
+          'remarks': _remarks.text.trim(),
+          'file': MultipartFile.fromBytes(
+            _file!.bytes! as Uint8List,
+            filename: _file!.name,
+            contentType: DioMediaType.parse(contentType),
+          ),
+        }),
+      );
       if (!mounted) return false;
       _remarks.clear();
       setState(() => _file = null);
@@ -155,24 +200,49 @@ class _SignedAttendanceSheetsScreenState extends State<SignedAttendanceSheetsScr
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text('Upload signed attendance sheet', style: Theme.of(sheetContext).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
+              Text(
+                'Upload signed attendance sheet',
+                style: Theme.of(sheetContext).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
+              ),
               const SizedBox(height: 8),
-              Text('Select the attendance month and assigned project, then attach the client-signed sheet.', style: Theme.of(sheetContext).textTheme.bodyMedium?.copyWith(color: Theme.of(sheetContext).colorScheme.onSurfaceVariant)),
+              Text(
+                'Select the attendance month and assigned project, then attach the client-signed sheet.',
+                style: Theme.of(sheetContext)
+                    .textTheme
+                    .bodyMedium
+                    ?.copyWith(color: Theme.of(sheetContext).colorScheme.onSurfaceVariant),
+              ),
               const SizedBox(height: 20),
               AppPickerField(
                 label: 'Attendance month',
                 value: DateFormat('MMMM yyyy').format(_month),
                 enabled: !_saving,
-                onTap: () async { await _chooseMonth(); setSheetState(() {}); },
+                onTap: () async {
+                  await _chooseMonth();
+                  setSheetState(() {});
+                },
               ),
               const SizedBox(height: 12),
               AppDropdownField<String>(
                 value: _projectId,
                 label: 'Assigned project',
                 errorText: projectError,
-                items: _projects.map((project) => DropdownMenuItem(value: '${project['id']}', child: Text('${project['project_name']} - ${project['site_name']}', overflow: TextOverflow.ellipsis))).toList(),
+                items: _projects
+                    .map(
+                      (project) => DropdownMenuItem(
+                        value: '${project['id']}',
+                        child: Text(
+                          '${project['project_name']} - ${project['site_name']}',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    )
+                    .toList(),
                 enabled: !_saving,
-                onChanged: (value) => setSheetState(() { _projectId = value; projectError = null; }),
+                onChanged: (value) => setSheetState(() {
+                  _projectId = value;
+                  projectError = null;
+                }),
               ),
               const SizedBox(height: 12),
               AppFileUploadCard(
@@ -203,18 +273,35 @@ class _SignedAttendanceSheetsScreenState extends State<SignedAttendanceSheetsScr
               const SizedBox(height: 12),
               AppTextArea(label: 'Remarks (optional)', controller: _remarks, enabled: !_saving),
               const SizedBox(height: 20),
-              Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-                TextButton(onPressed: _saving ? null : () => Navigator.of(sheetContext).pop(), child: const Text('Cancel')),
-                FilledButton(onPressed: _saving ? null : () async {
-                  if (_projectId == null || _file?.bytes == null) {
-                    setSheetState(() { projectError = _projectId == null ? 'Choose an assigned project.' : null; fileError = _file?.bytes == null ? 'Attach the client-signed sheet.' : null; });
-                    return;
-                  }
-                  setSheetState(() {});
-                  if (await _upload() && sheetContext.mounted) Navigator.of(sheetContext).pop();
-                  else if (sheetContext.mounted) setSheetState(() {});
-                }, child: Text(_saving ? 'Uploading...' : 'Upload signed sheet')),
-              ]),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  TextButton(
+                    onPressed: _saving ? null : () => Navigator.of(sheetContext).pop(),
+                    child: const Text('Cancel'),
+                  ),
+                  FilledButton(
+                    onPressed: _saving
+                        ? null
+                        : () async {
+                            if (_projectId == null || _file?.bytes == null) {
+                              setSheetState(() {
+                                projectError = _projectId == null ? 'Choose an assigned project.' : null;
+                                fileError = _file?.bytes == null ? 'Attach the client-signed sheet.' : null;
+                              });
+                              return;
+                            }
+                            setSheetState(() {});
+                            if (await _upload() && sheetContext.mounted) {
+                              Navigator.of(sheetContext).pop();
+                            } else if (sheetContext.mounted) {
+                              setSheetState(() {});
+                            }
+                          },
+                    child: Text(_saving ? 'Uploading...' : 'Upload signed sheet'),
+                  ),
+                ],
+              ),
             ],
           ),
         ),
@@ -222,40 +309,343 @@ class _SignedAttendanceSheetsScreenState extends State<SignedAttendanceSheetsScr
     );
   }
 
+  String _formatMonth(dynamic value) {
+    final raw = value?.toString() ?? '';
+    final parsed = DateTime.tryParse(raw.length == 7 ? '$raw-01' : raw);
+    if (parsed == null) return raw;
+    return DateFormat('MMMM yyyy').format(parsed);
+  }
+
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+
     return Scaffold(
-      appBar: AppBar(title: const Text('Signed Attendance Sheets')),
-      floatingActionButton: FloatingActionButton(
-        tooltip: 'Upload signed sheet',
-        onPressed: _loading ? null : _openUploadSheet,
-        child: const Icon(Icons.add_rounded),
+      backgroundColor: isDark ? colors.surface : const Color(0xFFF6F8FC),
+      appBar: AppBar(
+        title: const Text('Signed Attendance Sheets'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.refresh_rounded),
+            tooltip: 'Refresh signed sheets',
+            onPressed: _loading ? null : _load,
+          ),
+        ],
       ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : RefreshIndicator(
-              onRefresh: _load,
-              child: ListView(
-                padding: const EdgeInsets.all(16),
-                children: [
-                  Text('My uploads', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 4),
-                  Text('Track each signed attendance sheet and its review status.', style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant)),
-                  const SizedBox(height: 16),
-                  if (_sheets.isEmpty)
-                    const Padding(padding: EdgeInsets.only(top: 12), child: Text('No signed attendance sheets uploaded yet.'))
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: _loading ? null : _openUploadSheet,
+        icon: const Icon(Icons.upload_file_rounded),
+        label: const Text('Upload Sheet'),
+      ),
+      body: RefreshIndicator(
+        onRefresh: _load,
+        color: colors.primary,
+        child: CustomScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          slivers: [
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
+              sliver: SliverList(
+                delegate: SliverChildListDelegate([
+                  _SignSheetIntro(count: _sheets.length),
+                  const SizedBox(height: 20),
+                  if (_loading)
+                    const Padding(
+                      padding: EdgeInsets.only(top: 56),
+                      child: Center(child: CircularProgressIndicator()),
+                    )
+                  else if (_hasError && _sheets.isEmpty)
+                    _SignSheetStatusCard(
+                      icon: Icons.cloud_off_outlined,
+                      title: 'Signed sheets are unavailable',
+                      message: 'Pull down to try again.',
+                      actionLabel: 'Try again',
+                      onAction: _load,
+                    )
+                  else if (_sheets.isEmpty)
+                    _SignSheetStatusCard(
+                      icon: Icons.fact_check_outlined,
+                      title: 'No signed sheets yet',
+                      message:
+                          'Upload your monthly client-signed attendance sheets here to track review and verification status.',
+                      actionLabel: 'Upload sheet',
+                      actionIcon: Icons.upload_file_rounded,
+                      onAction: _openUploadSheet,
+                    )
                   else
-                    ..._sheets.map((sheet) => Card(
-                      child: ListTile(
-                        title: Text('${sheet['project_name']} - ${sheet['attendance_month']}'),
-                        subtitle: Text('v${sheet['version']} - ${sheet['original_filename']}${sheet['admin_remarks'] != null ? '\nAdmin: ${sheet['admin_remarks']}' : ''}'),
-                        isThreeLine: sheet['admin_remarks'] != null,
-                        trailing: Chip(label: Text('${sheet['status']}')),
+                    ..._sheets.map(
+                      (sheet) => Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: _SignedSheetCard(
+                          projectName: sheet['project_name']?.toString() ?? 'Project',
+                          attendanceMonth: _formatMonth(sheet['attendance_month']),
+                          version: sheet['version']?.toString() ?? '1',
+                          filename: sheet['original_filename']?.toString() ?? 'Signed sheet',
+                          status: sheet['status']?.toString() ?? 'PENDING',
+                          adminRemarks: sheet['admin_remarks']?.toString(),
+                        ),
                       ),
-                    )),
-                ],
+                    ),
+                ]),
               ),
             ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SignSheetIntro extends StatelessWidget {
+  const _SignSheetIntro({required this.count});
+
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: colors.primary,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 48,
+            height: 48,
+            decoration: BoxDecoration(
+              color: colors.onPrimary.withValues(alpha: 0.16),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Icon(Icons.fact_check_outlined, color: colors.onPrimary),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Signed attendance sheets',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        color: colors.onPrimary,
+                        fontWeight: FontWeight.w700,
+                      ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  count == 0
+                      ? 'Upload monthly signed sheets for admin review.'
+                      : '$count signed sheet${count == 1 ? '' : 's'} uploaded and tracked.',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: colors.onPrimary.withValues(alpha: 0.84),
+                      ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SignedSheetCard extends StatelessWidget {
+  const _SignedSheetCard({
+    required this.projectName,
+    required this.attendanceMonth,
+    required this.version,
+    required this.filename,
+    required this.status,
+    this.adminRemarks,
+  });
+
+  final String projectName;
+  final String attendanceMonth;
+  final String version;
+  final String filename;
+  final String status;
+  final String? adminRemarks;
+
+  ({Color bg, Color fg}) _badgeColors() {
+    final upper = status.toUpperCase();
+    if (upper.contains('APPROV') || upper.contains('VERIF') || upper.contains('MATCH')) {
+      return (bg: const Color(0xFFE8F7EE), fg: const Color(0xFF18794E));
+    }
+    if (upper.contains('REJECT') || upper.contains('DISCREP')) {
+      return (bg: const Color(0xFFFEE2E2), fg: const Color(0xFFB91C1C));
+    }
+    if (upper.contains('PENDING') || upper.contains('UPLOAD') || upper.contains('SUBMIT')) {
+      return (bg: const Color(0xFFFEF3C7), fg: const Color(0xFFB45309));
+    }
+    return (bg: const Color(0xFFF1F5F9), fg: const Color(0xFF475569));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    final badge = _badgeColors();
+    final isPdf = filename.toLowerCase().endsWith('.pdf');
+    final cleanStatus = status.replaceAll('_', ' ').toUpperCase();
+
+    return Card(
+      elevation: 0,
+      color: isDark ? colors.surfaceContainerLow : Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(18),
+        side: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.55)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: colors.primaryContainer,
+                    borderRadius: BorderRadius.circular(13),
+                  ),
+                  child: Icon(
+                    isPdf ? Icons.picture_as_pdf_outlined : Icons.image_outlined,
+                    color: colors.primary,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        projectName,
+                        style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        '$attendanceMonth  •  v$version',
+                        style: theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: badge.bg,
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Text(
+                    cleanStatus,
+                    style: TextStyle(
+                      color: badge.fg,
+                      fontSize: 10,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.6,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                Icon(Icons.insert_drive_file_outlined, size: 15, color: colors.onSurfaceVariant),
+                const SizedBox(width: 7),
+                Expanded(
+                  child: Text(
+                    filename,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+                  ),
+                ),
+              ],
+            ),
+            if (adminRemarks != null && adminRemarks!.trim().isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                decoration: BoxDecoration(
+                  color: isDark ? colors.surfaceContainerHighest.withValues(alpha: 0.45) : const Color(0xFFF8FAFC),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: colors.outlineVariant.withValues(alpha: 0.45)),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(Icons.comment_outlined, size: 15, color: colors.onSurfaceVariant),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Admin: ${adminRemarks!.trim()}',
+                        style: theme.textTheme.bodySmall?.copyWith(color: colors.onSurface, height: 1.35),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SignSheetStatusCard extends StatelessWidget {
+  const _SignSheetStatusCard({
+    required this.icon,
+    required this.title,
+    required this.message,
+    required this.actionLabel,
+    required this.onAction,
+    this.actionIcon = Icons.refresh_rounded,
+  });
+
+  final IconData icon;
+  final String title;
+  final String message;
+  final String actionLabel;
+  final IconData actionIcon;
+  final Future<void> Function() onAction;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    return Container(
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        color: isDark ? colors.surfaceContainerLow : Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: colors.outlineVariant.withValues(alpha: 0.55)),
+      ),
+      child: Column(
+        children: [
+          Icon(icon, size: 42, color: colors.primary),
+          const SizedBox(height: 14),
+          Text(title, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
+          const SizedBox(height: 8),
+          Text(
+            message,
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
+          ),
+          const SizedBox(height: 16),
+          OutlinedButton.icon(onPressed: onAction, icon: Icon(actionIcon), label: Text(actionLabel)),
+        ],
+      ),
     );
   }
 }

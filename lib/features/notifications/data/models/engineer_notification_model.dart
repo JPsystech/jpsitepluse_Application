@@ -142,6 +142,8 @@ class EngineerNotificationModel {
       case 'SHIFT_REMINDER':
       case 'OVERDUE_PUNCH_OUT':
         return 'Attendance Notice';
+      case 'RESIGNATION':
+        return 'Resignation';
       case 'SECURITY':
         return 'Security Notice';
       case 'GENERAL':
@@ -177,6 +179,8 @@ class EngineerNotificationModel {
       case 'SHIFT_REMINDER':
       case 'OVERDUE_PUNCH_OUT':
         return Icons.touch_app_rounded;
+      case 'RESIGNATION':
+        return Icons.work_off_rounded;
       case 'SECURITY':
         return Icons.security_rounded;
       default:
@@ -211,6 +215,8 @@ class EngineerNotificationModel {
       case 'SHIFT_REMINDER':
       case 'OVERDUE_PUNCH_OUT':
         return const Color(0xFF7C3AED); // Purple
+      case 'RESIGNATION':
+        return const Color(0xFFF59E0B); // Amber / Gold
       case 'SECURITY':
         return const Color(0xFFDC2626); // Red
       default:
