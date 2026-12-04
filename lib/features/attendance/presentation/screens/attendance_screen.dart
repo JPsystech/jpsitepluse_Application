@@ -4,8 +4,10 @@ import 'package:intl/intl.dart';
 
 import 'package:sitepulse_engineer/features/attendance/presentation/bloc/stats/attendance_stats_bloc.dart';
 import 'package:sitepulse_engineer/core/theme/app_colors_extension.dart';
+import 'package:sitepulse_engineer/core/error/error_handler.dart';
 import 'package:sitepulse_engineer/core/utils/ist_time.dart';
 import 'package:sitepulse_engineer/shared/widgets/shimmer_box.dart';
+import 'package:sitepulse_engineer/shared/widgets/error_state_view.dart';
 
 import 'package:sitepulse_engineer/shared/models/today_assignment.dart';
 import 'package:sitepulse_engineer/core/storage/session_store.dart';
@@ -241,43 +243,17 @@ class _AttendanceViewState extends State<_AttendanceView> {
 
 
   Widget _buildErrorState(BuildContext context, String message) {
-    final cs = Theme.of(context).colorScheme;
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(Icons.error_outline_rounded, size: 48, color: cs.error),
-            const SizedBox(height: 16),
-            Text(
-              "Failed to load attendance",
-              style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.bold,
+    return ErrorStateView(
+      message: message,
+      isOffline: ErrorHandler.isOfflineError(message),
+      onRetry: () {
+        context.read<AttendanceStatsBloc>().add(
+              LoadAttendanceStatsRequested(
+                sessionToken: widget.sessionToken,
+                month: DateFormat('yyyy-MM').format(_selectedMonth),
               ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              message,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                color: cs.error,
-              ),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 24),
-            FilledButton.tonal(
-              onPressed: () {
-                context.read<AttendanceStatsBloc>().add(
-                      LoadAttendanceStatsRequested(
-                          sessionToken: widget.sessionToken,
-                          month: DateFormat('yyyy-MM').format(_selectedMonth)),
-                    );
-              },
-              child: const Text("Retry"),
-            )
-          ],
-        ),
-      ),
+            );
+      },
     );
   }
 

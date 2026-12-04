@@ -2,10 +2,12 @@ import 'dart:async';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:sitepulse_engineer/core/error/error_handler.dart';
 import 'package:sitepulse_engineer/core/network/api_client.dart';
 import 'package:sitepulse_engineer/core/services/notification_service.dart';
 import 'package:sitepulse_engineer/shared/widgets/app_form_fields.dart';
 import 'package:sitepulse_engineer/shared/widgets/app_date_picker.dart';
+import 'package:sitepulse_engineer/shared/widgets/error_state_view.dart';
 
 class LeaveScreen extends StatefulWidget {
   const LeaveScreen({super.key});
@@ -359,9 +361,16 @@ class _LeaveScreenState extends State<LeaveScreen> with WidgetsBindingObserver {
                   );
                 }
                 if (snapshot.hasError) {
-                  return const Padding(
-                    padding: EdgeInsets.all(24),
-                    child: Text('Unable to load leave requests.'),
+                  final isOffline = ErrorHandler.isOfflineError(snapshot.error);
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 24),
+                    child: ErrorStateView(
+                      message: isOffline
+                          ? 'Leave requests are unavailable while you are offline. Connect to the internet and try again.'
+                          : 'Leave requests could not be loaded. Please try again.',
+                      isOffline: isOffline,
+                      onRetry: _reload,
+                    ),
                   );
                 }
 

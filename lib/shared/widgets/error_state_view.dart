@@ -6,18 +6,25 @@ class ErrorStateView extends StatelessWidget {
   final String message;
   final VoidCallback? onRetry;
   final String retryLabel;
+  final bool isOffline;
 
   const ErrorStateView({
     super.key,
     required this.message,
     this.onRetry,
-    this.retryLabel = 'Try Again',
+    this.retryLabel = 'Try again',
+    this.isOffline = false,
   });
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
+    final icon = isOffline ? Icons.cloud_off_rounded : Icons.error_outline_rounded;
+    final accentColor = isOffline ? colorScheme.secondary : colorScheme.error;
+    final backgroundColor = isOffline
+        ? colorScheme.secondaryContainer.withValues(alpha: 0.42)
+        : colorScheme.errorContainer.withValues(alpha: 0.18);
 
     return Center(
       child: Padding(
@@ -29,18 +36,18 @@ class ErrorStateView extends StatelessWidget {
               width: 72,
               height: 72,
               decoration: BoxDecoration(
-                color: colorScheme.errorContainer.withValues(alpha: 0.18),
+                color: backgroundColor,
                 shape: BoxShape.circle,
               ),
               child: Icon(
-                Icons.wifi_off_rounded,
+                icon,
                 size: 36,
-                color: colorScheme.error,
+                color: accentColor,
               ),
             ),
             const SizedBox(height: 20),
             Text(
-              'Unable to Load',
+              isOffline ? 'You are offline' : 'Unable to load',
               style: theme.textTheme.titleMedium?.copyWith(
                 fontWeight: FontWeight.w700,
                 color: colorScheme.onSurface,

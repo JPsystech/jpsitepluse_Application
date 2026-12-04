@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:sitepulse_engineer/core/router/app_routes.dart';
 import 'package:sitepulse_engineer/core/router/navigation_service.dart';
 import 'package:sitepulse_engineer/core/services/location_request_response_service.dart';
+import 'package:sitepulse_engineer/core/services/persistent_background_tracking_service.dart';
 import 'package:sitepulse_engineer/core/services/shift_action_service.dart';
 import 'package:sitepulse_engineer/core/storage/session_store.dart';
 
@@ -48,6 +49,14 @@ class NotificationRouter {
       case 'LOCATION_REQUEST':
         final requestId = (data['request_id'] ?? data['requestId'] ?? '').toString();
         await LocationRequestResponseService.handleLocationRequest(requestId);
+        break;
+
+      case 'TRACKING_INTERRUPTED':
+        // The server sends this only for an active shift.  Opening the alert
+        // should immediately reconcile that shift and restart the visible
+        // Android foreground service when it is not running.
+        await PersistentBackgroundTrackingService.reconcileWithServer();
+        NavigationService.navigateToTab(0);
         break;
 
       case 'ASSIGNMENT':

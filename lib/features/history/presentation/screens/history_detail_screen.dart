@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import 'package:sitepulse_engineer/core/utils/formatters.dart';
+import 'package:sitepulse_engineer/core/error/error_handler.dart';
 import 'package:sitepulse_engineer/shared/widgets/photo_gallery_row.dart';
+import 'package:sitepulse_engineer/shared/widgets/error_state_view.dart';
 import 'package:sitepulse_engineer/features/history/presentation/bloc/history_bloc.dart';
 
 import '../../../../core/theme/app_colors_extension.dart';
@@ -87,28 +89,10 @@ class _HistoryDetailView extends StatelessWidget {
             }
 
             if (error != null || d == null) {
-              return Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(32),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(Icons.error_outline_rounded, size: 48, color: cs.error),
-                      const SizedBox(height: 16),
-                      Text("Failed to load details",
-                          style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                                fontWeight: FontWeight.bold,
-                              )),
-                      const SizedBox(height: 10),
-                      Text(error ?? "Unknown error",
-                          textAlign: TextAlign.center,
-                          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                                color: cs.error,
-                                fontWeight: FontWeight.w600,
-                              )),
-                    ],
-                  ),
-                ),
+              final message = error ?? 'Timesheet details are unavailable. Please try again.';
+              return ErrorStateView(
+                message: message,
+                isOffline: ErrorHandler.isOfflineError(message),
               );
             }
 

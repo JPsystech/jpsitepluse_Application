@@ -688,6 +688,18 @@ void onStart(ServiceInstance service) async {
     return;
   }
 
+  // This is recorded after authentication is available so the dashboard can
+  // distinguish a service restart (for example after a device reboot) from a
+  // normal lack of GPS points. Android does not always provide a callback
+  // explaining why it terminated a process, but it does let us record when
+  // the active-shift service successfully comes back.
+  await _recordTrackingHealthEvent(
+    'TRACKING_SERVICE_STARTED',
+    attendanceLogId: prefs.getString(_attendanceLogIdKey),
+    details: 'Active-duty location service started or restarted.',
+    throttle: false,
+  );
+
   // Resume any upload interrupted by an earlier loss of connectivity or
   // background-service restart.
   unawaited(_flushPendingLocations());
@@ -802,6 +814,29 @@ void onStart(ServiceInstance service) async {
 class PersistentBackgroundTrackingService {
   static final FlutterBackgroundService _service = FlutterBackgroundService();
 
+  /// Returns true only when Android has placed this app under battery
+  /// optimization. This runs in the foreground app so it can use MainActivity's
+  /// device-health channel; it intentionally returns false when the platform
+  /// cannot report a value.
+  static Future<bool> isBatteryOptimizationRestricted() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return false;
+    try {
+      final isExempt = await _deviceHealthChannel.invokeMethod<bool>(
+        'isIgnoringBatteryOptimizations',
+      );
+      return isExempt == false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  static Future<bool> isTrackingActive() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_trackingActiveKey) ?? false;
+  }
+
   static Future<void> initializeService() async {
     await _service.configure(
       iosConfiguration: IosConfiguration(
@@ -813,7 +848,10 @@ class PersistentBackgroundTrackingService {
         onStart: onStart,
         isForegroundMode: true,
         autoStart: false,
-        autoStartOnBoot: false,
+        // If a device restarts during an active shift, onStart checks the
+        // persisted active-shift flag and only resumes tracking for that
+        // still-active session. It stops itself for every other case.
+        autoStartOnBoot: true,
         foregroundServiceTypes: const [AndroidForegroundType.location],
         notificationChannelId: 'sitepulse_active_shift',
         initialNotificationTitle: 'JP SitePulse - On Duty',
@@ -846,12 +884,6 @@ class PersistentBackgroundTrackingService {
     // storage. Do not duplicate a bearer token into SharedPreferences.
     await prefs.remove(_backgroundSessionKey);
     await prefs.setBool(_trackingActiveKey, true);
-    await _recordTrackingHealthEvent(
-      'TRACKING_STARTED',
-      attendanceLogId: attendanceLogId,
-      details: 'On-duty location tracking started.',
-      throttle: false,
-    );
     await _recordBatteryOptimizationStatus(attendanceLogId: attendanceLogId);
     unawaited(_flushTrackingHealthEvents());
 
@@ -867,6 +899,14 @@ class PersistentBackgroundTrackingService {
             onTimeout: () => false,
           );
       if (!isRunning) {
+        // Reconciliation can call startTracking repeatedly. Log this only for
+        // a real foreground-service start, not for each harmless reconcile.
+        await _recordTrackingHealthEvent(
+          'TRACKING_STARTED',
+          attendanceLogId: attendanceLogId,
+          details: 'On-duty location tracking started.',
+          throttle: false,
+        );
         await _service.startService();
         // startService() can return before Android has accepted the foreground
         // service. Verify that it came up and persist a diagnostic event rather

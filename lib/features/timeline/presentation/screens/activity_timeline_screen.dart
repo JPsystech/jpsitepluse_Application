@@ -4,6 +4,7 @@ import "package:open_filex/open_filex.dart";
 import "package:share_plus/share_plus.dart";
 
 import "package:sitepulse_engineer/core/theme/app_colors_extension.dart";
+import "package:sitepulse_engineer/core/error/error_handler.dart";
 import "package:sitepulse_engineer/core/utils/ist_time.dart";
 import "package:sitepulse_engineer/core/utils/formatters.dart";
 import "package:sitepulse_engineer/shared/models/today_assignment.dart";
@@ -12,6 +13,7 @@ import "package:sitepulse_engineer/shared/widgets/section_header.dart";
 import "package:sitepulse_engineer/shared/widgets/status_chip.dart";
 import "package:sitepulse_engineer/shared/widgets/photo_gallery_row.dart";
 import "package:sitepulse_engineer/shared/widgets/app_form_fields.dart";
+import "package:sitepulse_engineer/shared/widgets/error_state_view.dart";
 import "package:sitepulse_engineer/features/timeline/presentation/bloc/timeline_bloc.dart";
 
 class ActivityTimelineScreen extends StatelessWidget {
@@ -358,49 +360,17 @@ class _ActivityTimelineViewState extends State<_ActivityTimelineView> {
                   if (state.status == TimelineStatus.error &&
                       state.data == null) ...[
                     const SizedBox(height: 14),
-                    Container(
-                      padding: const EdgeInsets.all(24),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(24),
-                        boxShadow: Theme.of(context)
-                            .extension<AppColorsExtension>()!
-                            .softShadow,
-                        border: Border.all(
-                            color: Theme.of(context)
-                                .colorScheme
-                                .error
-                                .withAlpha(50)),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Icon(Icons.error_outline,
-                              color: Theme.of(context).colorScheme.error,
-                              size: 32),
-                          const SizedBox(height: 16),
-                          const Text("Failed to load timeline",
-                              style: TextStyle(
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.w900,
-                                  letterSpacing: -0.2)),
-                          const SizedBox(height: 8),
-                          Text(state.errorMessage,
-                              style: TextStyle(
-                                  color: Theme.of(context).colorScheme.error,
-                                  fontWeight: FontWeight.w700)),
-                          const SizedBox(height: 20),
-                          PrimaryButton(
-                              label: "Retry",
-                              onPressed: () {
-                                context.read<TimelineBloc>().add(
-                                    LoadTimelineRequested(
-                                        sessionToken: widget.sessionToken,
-                                        month: state.month));
-                              },
-                              icon: Icons.refresh),
-                        ],
-                      ),
+                    ErrorStateView(
+                      message: state.errorMessage,
+                      isOffline: ErrorHandler.isOfflineError(state.errorMessage),
+                      onRetry: () {
+                        context.read<TimelineBloc>().add(
+                              LoadTimelineRequested(
+                                sessionToken: widget.sessionToken,
+                                month: state.month,
+                              ),
+                            );
+                      },
                     ),
                     const Spacer(),
                   ] else if (!isLoading && items.isEmpty) ...[

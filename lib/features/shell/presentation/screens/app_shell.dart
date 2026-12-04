@@ -3,6 +3,7 @@ import "dart:async";
 import "package:connectivity_plus/connectivity_plus.dart";
 import "package:flutter/material.dart";
 import "package:flutter/services.dart";
+import "package:geolocator/geolocator.dart";
 import "package:flutter_bloc/flutter_bloc.dart";
 
 import "package:sitepulse_engineer/core/storage/session_store.dart";
@@ -81,11 +82,13 @@ class _AppShellView extends StatefulWidget {
 class _AppShellViewState extends State<_AppShellView>
     with WidgetsBindingObserver {
   Timer? _offlineSyncTimer;
+  Timer? _trackingWarningTimer;
   StreamSubscription<List<ConnectivityResult>>? _networkStatusSubscription;
   String? _offlineSyncToken;
   String? _referralBadgeEngineerId;
   late final NetworkInfo _networkInfo;
   bool _isOffline = false;
+  bool _isBatteryOptimizationRestricted = false;
 
   void _refreshReferralJobBadge(String engineerId) {
     if (_referralBadgeEngineerId == engineerId) return;
@@ -102,6 +105,9 @@ class _AppShellViewState extends State<_AppShellView>
     _networkStatusSubscription = _networkInfo.onConnectivityChanged.listen(
       (results) => _setOffline(results.contains(ConnectivityResult.none)),
     );
+    _trackingWarningTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      unawaited(_refreshBatteryOptimizationWarning());
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (mounted) {
         SessionStore.syncProfile();
@@ -111,6 +117,7 @@ class _AppShellViewState extends State<_AppShellView>
         await MobilePolicyService.refresh();
         await LocationDisclosureDialog.showIfNeeded(context);
         await PersistentBackgroundTrackingService.reconcileWithServer();
+        await _refreshBatteryOptimizationWarning();
         if (mounted) {
           await CompleteProfileDialog.showIfNeeded(context);
         }
@@ -122,6 +129,7 @@ class _AppShellViewState extends State<_AppShellView>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _offlineSyncTimer?.cancel();
+    _trackingWarningTimer?.cancel();
     _networkStatusSubscription?.cancel();
     super.dispose();
   }
@@ -130,11 +138,28 @@ class _AppShellViewState extends State<_AppShellView>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       unawaited(PersistentBackgroundTrackingService.reconcileWithServer());
+      unawaited(_refreshBatteryOptimizationWarning());
       unawaited(MobilePolicyService.refresh());
       unawaited(RequiredDocumentsStore.refresh(
           token: (SessionStore.current?.token ?? "").trim()));
       _checkNetworkStatus();
     }
+  }
+
+  Future<void> _refreshBatteryOptimizationWarning() async {
+    final trackingActive =
+        await PersistentBackgroundTrackingService.isTrackingActive();
+    final isRestricted = trackingActive &&
+        await PersistentBackgroundTrackingService.isBatteryOptimizationRestricted();
+    if (mounted && _isBatteryOptimizationRestricted != isRestricted) {
+      setState(() => _isBatteryOptimizationRestricted = isRestricted);
+    }
+  }
+
+  Future<void> _openBatterySettings() async {
+    await Geolocator.openAppSettings();
+    // Android returns to the app after the engineer changes the setting.
+    await _refreshBatteryOptimizationWarning();
   }
 
   Future<void> _checkNetworkStatus() async {
@@ -248,6 +273,10 @@ class _AppShellViewState extends State<_AppShellView>
                   body: Column(
                     children: [
                       if (_isOffline) const _NoInternetBanner(),
+                      if (_isBatteryOptimizationRestricted)
+                        _BatteryOptimizationBanner(
+                          onOpenSettings: _openBatterySettings,
+                        ),
                       Expanded(
                         child: AnimatedSwitcher(
                           duration: const Duration(milliseconds: 300),
@@ -485,6 +514,47 @@ class _NoInternetBanner extends StatelessWidget {
                         fontWeight: FontWeight.w600,
                       ),
                 ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _BatteryOptimizationBanner extends StatelessWidget {
+  const _BatteryOptimizationBanner({required this.onOpenSettings});
+
+  final Future<void> Function() onOpenSettings;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: const Color(0xFFFFF3CD),
+      child: SafeArea(
+        bottom: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 10, 10),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              const Icon(Icons.battery_alert_rounded, color: Color(0xFF92400E)),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Text(
+                  'Reliable shift tracking needs Unrestricted battery usage. Open App settings, then set Battery to Unrestricted or Don\'t optimise.',
+                  style: TextStyle(
+                    color: Color(0xFF78350F),
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    height: 1.3,
+                  ),
+                ),
+              ),
+              TextButton(
+                onPressed: () => onOpenSettings(),
+                child: const Text('Open Settings'),
               ),
             ],
           ),

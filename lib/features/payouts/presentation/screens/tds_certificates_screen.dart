@@ -4,8 +4,10 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:sitepulse_engineer/core/error/error_handler.dart';
 import 'package:sitepulse_engineer/core/network/api_client.dart';
 import 'package:sitepulse_engineer/core/storage/session_store.dart';
+import 'package:sitepulse_engineer/shared/widgets/error_state_view.dart';
 
 class TdsCertificatesScreen extends StatefulWidget {
   const TdsCertificatesScreen({super.key});
@@ -125,12 +127,12 @@ class _TdsCertificatesScreenState extends State<TdsCertificatesScreen> {
                           child: Center(child: CircularProgressIndicator()),
                         )
                       else if (snapshot.hasError)
-                        _StatusCard(
-                          icon: Icons.cloud_off_outlined,
-                          title: 'Documents are unavailable',
-                          message: 'Pull down to try again.',
-                          actionLabel: 'Try again',
-                          onAction: _refresh,
+                        ErrorStateView(
+                          message: ErrorHandler.isOfflineError(snapshot.error)
+                              ? 'Tax documents are unavailable while you are offline. Connect to the internet and try again.'
+                              : 'Tax documents could not be loaded. Please try again.',
+                          isOffline: ErrorHandler.isOfflineError(snapshot.error),
+                          onRetry: _refresh,
                         )
                       else if (rows.isEmpty)
                         _StatusCard(

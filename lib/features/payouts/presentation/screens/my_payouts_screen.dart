@@ -4,8 +4,10 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:sitepulse_engineer/core/error/error_handler.dart';
 import 'package:sitepulse_engineer/core/network/api_client.dart';
 import 'package:sitepulse_engineer/core/storage/session_store.dart';
+import 'package:sitepulse_engineer/shared/widgets/error_state_view.dart';
 
 class MyPayoutsScreen extends StatefulWidget {
   const MyPayoutsScreen({super.key});
@@ -26,7 +28,9 @@ class _MyPayoutsScreenState extends State<MyPayoutsScreen> {
   Future<({Map<String, dynamic>? estimate, List<dynamic> history})> _load() async {
     final dio = await ApiClient.instance.dio;
     final year = DateTime.now().year;
-    final historyRequest = dio.get(
+    // Load sequentially so a failed estimate request does not leave the
+    // already-started history request as an unhandled DioException offline.
+    final historyResponse = await dio.get(
       '/api/v1/engineer/payouts',
       queryParameters: {'year': year},
     );
@@ -43,7 +47,6 @@ class _MyPayoutsScreenState extends State<MyPayoutsScreen> {
       debugPrint('[Payouts] No payout estimate available yet.');
     }
 
-    final historyResponse = await historyRequest;
     final histData = List<dynamic>.from(historyResponse.data as List);
     debugPrint('[Payouts] History response: $histData');
     return (
@@ -140,14 +143,13 @@ class _MyPayoutsScreenState extends State<MyPayoutsScreen> {
             return const Center(child: CircularProgressIndicator());
           }
           if (snapshot.hasError) {
-            return Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Text(
-                  'Payout details are unavailable.\n${snapshot.error}',
-                  textAlign: TextAlign.center,
-                ),
-              ),
+            final isOffline = ErrorHandler.isOfflineError(snapshot.error);
+            return ErrorStateView(
+              message: isOffline
+                  ? 'Payout details are unavailable while you are offline. Connect to the internet and try again.'
+                  : 'Payout details are unavailable. Please try again.',
+              isOffline: isOffline,
+              onRetry: () => setState(() => _data = _load()),
             );
           }
           final data = snapshot.data!;

@@ -4,6 +4,7 @@ import 'package:open_filex/open_filex.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'package:sitepulse_engineer/core/theme/app_colors_extension.dart';
+import 'package:sitepulse_engineer/core/error/error_handler.dart';
 import 'package:sitepulse_engineer/core/utils/ist_time.dart';
 import 'package:sitepulse_engineer/core/utils/formatters.dart';
 import 'package:sitepulse_engineer/shared/models/today_assignment.dart';
@@ -11,6 +12,7 @@ import 'package:sitepulse_engineer/shared/widgets/status_chip.dart';
 import 'package:sitepulse_engineer/shared/widgets/shimmer_box.dart';
 import 'package:sitepulse_engineer/shared/widgets/app_form_fields.dart';
 import 'package:sitepulse_engineer/shared/widgets/app_date_picker.dart';
+import 'package:sitepulse_engineer/shared/widgets/error_state_view.dart';
 import 'package:sitepulse_engineer/features/history/presentation/bloc/history_bloc.dart';
 import 'package:sitepulse_engineer/features/history/presentation/screens/history_detail_screen.dart';
 
@@ -412,7 +414,7 @@ class _HistoryViewState extends State<_HistoryView> {
                                   borderRadius: 24),
                             ],
                             if (error != null)
-                              _buildErrorState(context, cs, error)
+                              _buildErrorState(context, error)
                             else if (!isLoading && items.isEmpty)
                               _buildEmptyState(context, cs)
                             else if (!isLoading && items.isNotEmpty)
@@ -808,45 +810,11 @@ class _HistoryViewState extends State<_HistoryView> {
     );
   }
 
-  Widget _buildErrorState(BuildContext context, ColorScheme cs, String error) {
-    return Card(
-      elevation: 0,
-      color: cs.errorContainer.withValues(alpha: 0.5),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          children: [
-            Icon(Icons.error_outline_rounded, size: 48, color: cs.error),
-            const SizedBox(height: 16),
-            Text(
-              "Failed to load records",
-              style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.bold,
-                    color: cs.onErrorContainer,
-                  ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              error,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: cs.onErrorContainer.withValues(alpha: 0.8),
-                  ),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 24),
-            FilledButton.icon(
-              onPressed: _load,
-              icon: const Icon(Icons.refresh_rounded),
-              label: const Text("Retry"),
-              style: FilledButton.styleFrom(
-                backgroundColor: cs.error,
-                foregroundColor: cs.onError,
-              ),
-            ),
-          ],
-        ),
-      ),
+  Widget _buildErrorState(BuildContext context, String error) {
+    return ErrorStateView(
+      message: error,
+      isOffline: ErrorHandler.isOfflineError(error),
+      onRetry: _load,
     );
   }
 
