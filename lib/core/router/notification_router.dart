@@ -84,6 +84,10 @@ class NotificationRouter {
         NavigationService.navigateTo(AppRoutes.resignation);
         break;
 
+      case 'SUPPORT_TICKET':
+        NavigationService.navigateTo(AppRoutes.contactSupport);
+        break;
+
       case 'SUBMISSION':
       case 'WORK_SUBMISSION':
       case 'TIMESHEET':
