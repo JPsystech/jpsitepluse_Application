@@ -12,6 +12,7 @@ import "package:sitepulse_engineer/features/attendance/presentation/screens/atte
 import "package:sitepulse_engineer/features/payouts/presentation/screens/my_payouts_screen.dart";
 import "package:sitepulse_engineer/features/payouts/presentation/screens/tds_certificates_screen.dart";
 import "package:sitepulse_engineer/features/leave/presentation/screens/leave_screen.dart";
+import "package:sitepulse_engineer/features/resignation/presentation/screens/resignation_screen.dart";
 import "package:sitepulse_engineer/features/profile/presentation/bloc/profile_bloc.dart";
 import "package:sitepulse_engineer/features/documents/presentation/bloc/documents_bloc.dart";
 import "package:sitepulse_engineer/core/services/required_documents_store.dart";
@@ -818,6 +819,7 @@ class _ProfileViewState extends State<_ProfileView> {
         _ProfileQuickAction(icon: Icons.account_balance_wallet_rounded, label: "Payouts", onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const MyPayoutsScreen()))),
         _ProfileQuickAction(icon: Icons.analytics_rounded, label: "Attendance", onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => AttendanceScreen(sessionToken: (SessionStore.current?.token ?? "").trim())))),
         _ProfileQuickAction(icon: Icons.event_available_rounded, label: "Leave", onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const LeaveScreen()))),
+        _ProfileQuickAction(icon: Icons.assignment_return_outlined, label: "Resignation", onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ResignationScreen()))),
         _ProfileQuickAction(icon: Icons.stars_rounded, label: "Referrals", onTap: () => Navigator.of(context).pushNamed(AppRoutes.referrals)),
         _ProfileQuickAction(icon: Icons.receipt_long_rounded, label: "Tax documents", onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const TdsCertificatesScreen()))),
         _ProfileQuickAction(icon: Icons.settings_rounded, label: "App Settings", onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SettingsScreen()))),
@@ -882,6 +884,14 @@ class _ProfileViewState extends State<_ProfileView> {
             title: "Leave Management",
             onTap: () => Navigator.of(context).push(
               MaterialPageRoute(builder: (_) => const LeaveScreen()),
+            ),
+          ),
+          Divider(height: 1, indent: 56, color: cs.outlineVariant.withValues(alpha: 0.5)),
+          _ProfileMenuTile(
+            icon: Icons.assignment_return_outlined,
+            title: "Resignation & Exit",
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const ResignationScreen()),
             ),
           ),
           Divider(height: 1, indent: 56, color: cs.outlineVariant.withValues(alpha: 0.5)),
