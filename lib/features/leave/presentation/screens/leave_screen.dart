@@ -24,19 +24,23 @@ class _LeaveScreenState extends State<LeaveScreen> with WidgetsBindingObserver {
   final Set<String> _expandedRequestIds = {};
   String? _cancellingRequestId;
   String? _earlyReturnRequestId;
+  int? _yearFilter;
 
   @override
   void initState() {
     super.initState();
+    _yearFilter = DateTime.now().year;
     _requests = _load();
     WidgetsBinding.instance.addObserver(this);
-    NotificationService.leaveDecisionVersion.addListener(_reloadAfterLeaveDecision);
+    NotificationService.leaveDecisionVersion
+        .addListener(_reloadAfterLeaveDecision);
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    NotificationService.leaveDecisionVersion.removeListener(_reloadAfterLeaveDecision);
+    NotificationService.leaveDecisionVersion
+        .removeListener(_reloadAfterLeaveDecision);
     super.dispose();
   }
 
@@ -74,6 +78,70 @@ class _LeaveScreenState extends State<LeaveScreen> with WidgetsBindingObserver {
     await request;
   }
 
+  List<int> get _availableYears => [
+        for (var year = DateTime.now().year; year >= 2020; year--) year,
+      ];
+
+  Future<void> _openYearFilter() async {
+    int? draftYear = _yearFilter;
+    final applied = await showModalBottomSheet<bool>(
+      context: context,
+      showDragHandle: true,
+      useSafeArea: true,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (sheetContext, setSheetState) => Padding(
+          padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Filter leave requests',
+                  style: Theme.of(sheetContext)
+                      .textTheme
+                      .titleLarge
+                      ?.copyWith(fontWeight: FontWeight.w900)),
+              const SizedBox(height: 20),
+              AppDropdownField<int?>(
+                value: draftYear,
+                label: 'Year',
+                icon: const Icon(Icons.keyboard_arrow_down_rounded),
+                items: [
+                  const DropdownMenuItem<int?>(
+                      value: null, child: Text('All years')),
+                  ..._availableYears.map((year) => DropdownMenuItem<int?>(
+                      value: year, child: Text(year.toString()))),
+                ],
+                onChanged: (value) => setSheetState(() => draftYear = value),
+              ),
+              const SizedBox(height: 32),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () {
+                        draftYear = DateTime.now().year;
+                        Navigator.of(sheetContext).pop(true);
+                      },
+                      child: const Text('Clear'),
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: FilledButton(
+                      onPressed: () => Navigator.of(sheetContext).pop(true),
+                      child: const Text('Apply'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (applied == true && mounted) setState(() => _yearFilter = draftYear);
+  }
+
   String _isoDate(DateTime? value) {
     if (value == null) return '';
     return '${value.year}-${value.month.toString().padLeft(2, '0')}-${value.day.toString().padLeft(2, '0')}';
@@ -100,22 +168,24 @@ class _LeaveScreenState extends State<LeaveScreen> with WidgetsBindingObserver {
       showDragHandle: true,
       builder: (sheetContext) => StatefulBuilder(
         builder: (sheetContext, setSheetState) => Padding(
-          padding: EdgeInsets.fromLTRB(24, 8, 24, 24 + MediaQuery.of(sheetContext).viewInsets.bottom),
+          padding: EdgeInsets.fromLTRB(
+              24, 8, 24, 24 + MediaQuery.of(sheetContext).viewInsets.bottom),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
                 'Apply for leave',
-                style: Theme.of(sheetContext).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
+                style: Theme.of(sheetContext)
+                    .textTheme
+                    .titleLarge
+                    ?.copyWith(fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 8),
               Text(
                 'Choose the leave dates and provide a reason for your coordinator.',
-                style: Theme.of(sheetContext)
-                    .textTheme
-                    .bodyMedium
-                    ?.copyWith(color: Theme.of(sheetContext).colorScheme.onSurfaceVariant),
+                style: Theme.of(sheetContext).textTheme.bodyMedium?.copyWith(
+                    color: Theme.of(sheetContext).colorScheme.onSurfaceVariant),
               ),
               const SizedBox(height: 20),
               Row(
@@ -137,7 +207,8 @@ class _LeaveScreenState extends State<LeaveScreen> with WidgetsBindingObserver {
                         if (selected != null) {
                           setSheetState(() {
                             fromDate = selected;
-                            if (toDate != null && toDate!.isBefore(selected)) toDate = selected;
+                            if (toDate != null && toDate!.isBefore(selected))
+                              toDate = selected;
                             fromDateError = null;
                           });
                         }
@@ -176,7 +247,8 @@ class _LeaveScreenState extends State<LeaveScreen> with WidgetsBindingObserver {
                 enabled: !isSubmitting,
                 onChanged: (value) {
                   reason = value;
-                  if (reasonError != null) setSheetState(() => reasonError = null);
+                  if (reasonError != null)
+                    setSheetState(() => reasonError = null);
                 },
               ),
               const SizedBox(height: 20),
@@ -184,7 +256,9 @@ class _LeaveScreenState extends State<LeaveScreen> with WidgetsBindingObserver {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   TextButton(
-                    onPressed: isSubmitting ? null : () => Navigator.of(sheetContext).pop(),
+                    onPressed: isSubmitting
+                        ? null
+                        : () => Navigator.of(sheetContext).pop(),
                     child: const Text('Cancel'),
                   ),
                   FilledButton(
@@ -196,13 +270,17 @@ class _LeaveScreenState extends State<LeaveScreen> with WidgetsBindingObserver {
                                 toDate!.isBefore(fromDate!) ||
                                 reason.trim().isEmpty) {
                               setSheetState(() {
-                                fromDateError = fromDate == null ? 'Select a start date.' : null;
+                                fromDateError = fromDate == null
+                                    ? 'Select a start date.'
+                                    : null;
                                 toDateError = toDate == null
                                     ? 'Select an end date.'
                                     : toDate!.isBefore(fromDate!)
                                         ? 'End date cannot be before start date.'
                                         : null;
-                                reasonError = reason.trim().isEmpty ? 'Enter a reason for leave.' : null;
+                                reasonError = reason.trim().isEmpty
+                                    ? 'Enter a reason for leave.'
+                                    : null;
                               });
                               return;
                             }
@@ -217,28 +295,34 @@ class _LeaveScreenState extends State<LeaveScreen> with WidgetsBindingObserver {
                                   'reason': reason.trim(),
                                 },
                               );
-                              final responseError = _responseError(response.data);
+                              final responseError =
+                                  _responseError(response.data);
                               if (responseError != null) {
                                 if (sheetContext.mounted) {
                                   setSheetState(() {
                                     isSubmitting = false;
                                     toDateError = responseError;
                                   });
-                                  ScaffoldMessenger.of(sheetContext).showSnackBar(
+                                  ScaffoldMessenger.of(sheetContext)
+                                      .showSnackBar(
                                     SnackBar(content: Text(responseError)),
                                   );
                                 }
                                 return;
                               }
                               if (sheetContext.mounted) {
-                                Navigator.of(sheetContext).pop(Map<String, dynamic>.from(response.data as Map));
+                                Navigator.of(sheetContext).pop(
+                                    Map<String, dynamic>.from(
+                                        response.data as Map));
                               }
                             } on DioException catch (error) {
-                              final errorMessage = _apiError(error, 'Unable to submit leave.');
+                              final errorMessage =
+                                  _apiError(error, 'Unable to submit leave.');
                               if (sheetContext.mounted) {
                                 setSheetState(() {
                                   isSubmitting = false;
-                                  if (error.response?.data != null) toDateError = errorMessage;
+                                  if (error.response?.data != null)
+                                    toDateError = errorMessage;
                                 });
                                 ScaffoldMessenger.of(sheetContext).showSnackBar(
                                   SnackBar(content: Text(errorMessage)),
@@ -246,7 +330,9 @@ class _LeaveScreenState extends State<LeaveScreen> with WidgetsBindingObserver {
                               }
                             }
                           },
-                    child: Text(isSubmitting ? 'Submitting...' : 'Submit leave request'),
+                    child: Text(isSubmitting
+                        ? 'Submitting...'
+                        : 'Submit leave request'),
                   ),
                 ],
               ),
@@ -257,7 +343,8 @@ class _LeaveScreenState extends State<LeaveScreen> with WidgetsBindingObserver {
     );
     if (applied != null && mounted) {
       setState(() {
-        _requests = _requests.then((items) => [applied, ...items.where((item) => item['id'] != applied['id'])]);
+        _requests = _requests.then((items) =>
+            [applied, ...items.where((item) => item['id'] != applied['id'])]);
         _historyVersion++;
       });
       _notice('Leave request submitted.');
@@ -270,21 +357,26 @@ class _LeaveScreenState extends State<LeaveScreen> with WidgetsBindingObserver {
     setState(() => _cancellingRequestId = requestId);
     try {
       final dio = await ApiClient.instance.dio;
-      final response = await dio.post('/api/v1/engineer/leave-requests/${request['id']}/cancel');
+      final response = await dio
+          .post('/api/v1/engineer/leave-requests/${request['id']}/cancel');
       final responseError = _responseError(response.data);
       if (responseError != null) {
         _notice(responseError);
         return;
       }
       if (response.data is! Map) {
-        _notice('Leave cancellation could not be confirmed. Please refresh and try again.');
+        _notice(
+            'Leave cancellation could not be confirmed. Please refresh and try again.');
         return;
       }
       final updatedRequest = Map<String, dynamic>.from(response.data as Map);
       if (mounted) {
         setState(() {
           _requests = _requests.then(
-            (items) => items.map((item) => item['id'] == updatedRequest['id'] ? updatedRequest : item).toList(),
+            (items) => items
+                .map((item) =>
+                    item['id'] == updatedRequest['id'] ? updatedRequest : item)
+                .toList(),
           );
           _historyVersion++;
         });
@@ -323,14 +415,18 @@ class _LeaveScreenState extends State<LeaveScreen> with WidgetsBindingObserver {
         return;
       }
       if (response.data is! Map) {
-        _notice('Early-return request could not be confirmed. Please refresh and try again.');
+        _notice(
+            'Early-return request could not be confirmed. Please refresh and try again.');
         return;
       }
       final updatedRequest = Map<String, dynamic>.from(response.data as Map);
       if (mounted) {
         setState(() {
           _requests = _requests.then(
-            (items) => items.map((item) => item['id'] == updatedRequest['id'] ? updatedRequest : item).toList(),
+            (items) => items
+                .map((item) =>
+                    item['id'] == updatedRequest['id'] ? updatedRequest : item)
+                .toList(),
           );
           _historyVersion++;
         });
@@ -367,11 +463,16 @@ class _LeaveScreenState extends State<LeaveScreen> with WidgetsBindingObserver {
   String _displayStatus(Map<String, dynamic> item) {
     final status = item['status'].toString();
     final days = List<dynamic>.from(item['days'] as List? ?? const []);
-    final hasCancelled = days.any((day) => day is Map && day['state'] == 'CANCELLED');
-    final hasLop = days.any((day) => day is Map && day['state'] == 'APPROVED_LOP');
+    final hasCancelled =
+        days.any((day) => day is Map && day['state'] == 'CANCELLED');
+    final hasLop =
+        days.any((day) => day is Map && day['state'] == 'APPROVED_LOP');
     if (status == 'CANCELLATION_REQUESTED') return 'EARLY RETURN PENDING';
-    if (status == 'APPROVED' && hasCancelled && hasLop) return 'PARTIALLY RETURNED';
-    if (status == 'CANCELLED' && item['cancellation_requested_return_date'] != null && hasCancelled) {
+    if (status == 'APPROVED' && hasCancelled && hasLop)
+      return 'PARTIALLY RETURNED';
+    if (status == 'CANCELLED' &&
+        item['cancellation_requested_return_date'] != null &&
+        hasCancelled) {
       return 'RETURNED EARLY';
     }
     return status.replaceAll('_', ' ');
@@ -419,7 +520,8 @@ class _LeaveScreenState extends State<LeaveScreen> with WidgetsBindingObserver {
   }
 
   void _notice(String text) {
-    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+    if (mounted)
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
   @override
@@ -434,9 +536,12 @@ class _LeaveScreenState extends State<LeaveScreen> with WidgetsBindingObserver {
         title: const Text('Leave Management'),
         actions: [
           IconButton(
-            icon: const Icon(Icons.refresh_rounded),
-            tooltip: 'Refresh leave requests',
-            onPressed: () => unawaited(_reload()),
+            icon: Badge(
+              isLabelVisible: _yearFilter != DateTime.now().year,
+              child: const Icon(Icons.filter_alt_outlined),
+            ),
+            tooltip: 'Filter leave requests',
+            onPressed: _openYearFilter,
           ),
         ],
       ),
@@ -450,6 +555,14 @@ class _LeaveScreenState extends State<LeaveScreen> with WidgetsBindingObserver {
         future: _requests,
         builder: (context, snapshot) {
           final items = snapshot.data ?? const <Map<String, dynamic>>[];
+          final visibleItems = _yearFilter == null
+              ? items
+              : items
+                  .where((item) =>
+                      DateTime.tryParse(item['from_date']?.toString() ?? '')
+                          ?.year ==
+                      _yearFilter)
+                  .toList();
           return RefreshIndicator(
             onRefresh: _reload,
             color: colors.primary,
@@ -460,7 +573,7 @@ class _LeaveScreenState extends State<LeaveScreen> with WidgetsBindingObserver {
                   padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
                   sliver: SliverList(
                     delegate: SliverChildListDelegate([
-                      _LeavePageIntro(count: items.length),
+                      _LeavePageIntro(count: visibleItems.length),
                       const SizedBox(height: 20),
                       if (snapshot.connectionState != ConnectionState.done)
                         const Padding(
@@ -474,50 +587,78 @@ class _LeaveScreenState extends State<LeaveScreen> with WidgetsBindingObserver {
                             message: ErrorHandler.isOfflineError(snapshot.error)
                                 ? 'Leave requests are unavailable while you are offline. Connect to the internet and try again.'
                                 : 'Leave requests could not be loaded. Please try again.',
-                            isOffline: ErrorHandler.isOfflineError(snapshot.error),
+                            isOffline:
+                                ErrorHandler.isOfflineError(snapshot.error),
                             onRetry: _reload,
                           ),
                         )
-                      else if (items.isEmpty)
+                      else if (visibleItems.isEmpty)
                         _LeaveStatusCard(
                           icon: Icons.event_available_outlined,
-                          title: 'No leave requests yet',
-                          message: 'Submit a leave request anytime and track approval status and day-wise details here.',
-                          actionLabel: 'Apply for leave',
-                          actionIcon: Icons.add_rounded,
-                          onAction: _openApplyLeaveSheet,
+                          title: _yearFilter == null
+                              ? 'No leave requests yet'
+                              : 'No leave requests for $_yearFilter',
+                          message: _yearFilter == null
+                              ? 'Submit a leave request anytime and track approval status and day-wise details here.'
+                              : 'Try selecting another year or reset the filter to the current year.',
+                          actionLabel: _yearFilter == null
+                              ? 'Apply for leave'
+                              : 'Reset filter',
+                          actionIcon: _yearFilter == null
+                              ? Icons.add_rounded
+                              : Icons.filter_alt_off_outlined,
+                          onAction: _yearFilter == null
+                              ? _openApplyLeaveSheet
+                              : () async => setState(
+                                  () => _yearFilter = DateTime.now().year),
                         )
                       else
-                        ...items.map((item) {
+                        ...visibleItems.map((item) {
                           final status = item['status'].toString();
-                          final days = List<dynamic>.from(item['days'] as List? ?? const []);
-                          final hasCancelledDay = days.any((day) => day is Map && day['state'] == 'CANCELLED');
+                          final days = List<dynamic>.from(
+                              item['days'] as List? ?? const []);
+                          final hasCancelledDay = days.any((day) =>
+                              day is Map && day['state'] == 'CANCELLED');
                           final now = DateTime.now();
                           final today = DateTime(now.year, now.month, now.day);
-                          final fromDate = DateTime.parse(item['from_date'].toString());
-                          final toDate = DateTime.parse(item['to_date'].toString());
+                          final fromDate =
+                              DateTime.parse(item['from_date'].toString());
+                          final toDate =
+                              DateTime.parse(item['to_date'].toString());
                           final leaveHasNotStarted = today.isBefore(fromDate);
-                          final leaveIsInProgress = !today.isBefore(fromDate) && !today.isAfter(toDate);
-                          final canCancel =
-                              (status == 'PENDING' || (status == 'APPROVED' && !hasCancelledDay)) && leaveHasNotStarted;
-                          final canReturnEarly = status == 'APPROVED' && !hasCancelledDay && leaveIsInProgress;
+                          final leaveIsInProgress = !today.isBefore(fromDate) &&
+                              !today.isAfter(toDate);
+                          final canCancel = (status == 'PENDING' ||
+                                  (status == 'APPROVED' && !hasCancelledDay)) &&
+                              leaveHasNotStarted;
+                          final canReturnEarly = status == 'APPROVED' &&
+                              !hasCancelledDay &&
+                              leaveIsInProgress;
                           final displayStatus = _displayStatus(item);
                           final badgeColors = _statusBadgeColors(displayStatus);
                           final requestId = item['id'].toString();
-                          final isExpanded = _expandedRequestIds.contains(requestId);
-                          final isCancelling = _cancellingRequestId == requestId;
-                          final isRequestingEarlyReturn = _earlyReturnRequestId == requestId;
-                          final isActionInProgress = isCancelling || isRequestingEarlyReturn;
+                          final isExpanded =
+                              _expandedRequestIds.contains(requestId);
+                          final isCancelling =
+                              _cancellingRequestId == requestId;
+                          final isRequestingEarlyReturn =
+                              _earlyReturnRequestId == requestId;
+                          final isActionInProgress =
+                              isCancelling || isRequestingEarlyReturn;
 
                           return Padding(
                             padding: const EdgeInsets.only(bottom: 12),
                             child: Card(
                               elevation: 0,
-                              color: isDark ? colors.surfaceContainerLow : Colors.white,
+                              color: isDark
+                                  ? colors.surfaceContainerLow
+                                  : Colors.white,
                               clipBehavior: Clip.antiAlias,
                               shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(18),
-                                side: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.55)),
+                                side: BorderSide(
+                                    color: colors.outlineVariant
+                                        .withValues(alpha: 0.55)),
                               ),
                               child: Padding(
                                 padding: const EdgeInsets.all(16),
@@ -534,31 +675,43 @@ class _LeaveScreenState extends State<LeaveScreen> with WidgetsBindingObserver {
                                         }
                                       }),
                                       child: Row(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
                                         children: [
                                           Container(
                                             width: 44,
                                             height: 44,
                                             decoration: BoxDecoration(
                                               color: colors.primaryContainer,
-                                              borderRadius: BorderRadius.circular(13),
+                                              borderRadius:
+                                                  BorderRadius.circular(13),
                                             ),
-                                            child: Icon(Icons.event_note_outlined, color: colors.primary),
+                                            child: Icon(
+                                                Icons.event_note_outlined,
+                                                color: colors.primary),
                                           ),
                                           const SizedBox(width: 12),
                                           Expanded(
                                             child: Column(
-                                              crossAxisAlignment: CrossAxisAlignment.start,
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
                                               children: [
                                                 Text(
                                                   _dateRange(item),
-                                                  style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800),
+                                                  style: theme
+                                                      .textTheme.titleSmall
+                                                      ?.copyWith(
+                                                          fontWeight:
+                                                              FontWeight.w800),
                                                 ),
                                                 const SizedBox(height: 3),
                                                 Text(
                                                   '${days.length} day${days.length == 1 ? '' : 's'}  •  ${isExpanded ? 'Hide details' : 'Tap for details'}',
-                                                  style: theme.textTheme.bodySmall?.copyWith(
-                                                    color: colors.onSurfaceVariant,
+                                                  style: theme
+                                                      .textTheme.bodySmall
+                                                      ?.copyWith(
+                                                    color:
+                                                        colors.onSurfaceVariant,
                                                   ),
                                                 ),
                                               ],
@@ -566,13 +719,18 @@ class _LeaveScreenState extends State<LeaveScreen> with WidgetsBindingObserver {
                                           ),
                                           const SizedBox(width: 8),
                                           Column(
-                                            crossAxisAlignment: CrossAxisAlignment.end,
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.end,
                                             children: [
                                               Container(
-                                                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                        horizontal: 9,
+                                                        vertical: 5),
                                                 decoration: BoxDecoration(
                                                   color: badgeColors.bg,
-                                                  borderRadius: BorderRadius.circular(20),
+                                                  borderRadius:
+                                                      BorderRadius.circular(20),
                                                 ),
                                                 child: Text(
                                                   displayStatus,
@@ -587,8 +745,10 @@ class _LeaveScreenState extends State<LeaveScreen> with WidgetsBindingObserver {
                                               const SizedBox(height: 6),
                                               Icon(
                                                 isExpanded
-                                                    ? Icons.keyboard_arrow_up_rounded
-                                                    : Icons.keyboard_arrow_down_rounded,
+                                                    ? Icons
+                                                        .keyboard_arrow_up_rounded
+                                                    : Icons
+                                                        .keyboard_arrow_down_rounded,
                                                 size: 20,
                                                 color: colors.onSurfaceVariant,
                                               ),
@@ -597,18 +757,28 @@ class _LeaveScreenState extends State<LeaveScreen> with WidgetsBindingObserver {
                                         ],
                                       ),
                                     ),
-                                    if ((item['reason']?.toString().trim().isNotEmpty ?? false) && !isExpanded) ...[
+                                    if ((item['reason']
+                                                ?.toString()
+                                                .trim()
+                                                .isNotEmpty ??
+                                            false) &&
+                                        !isExpanded) ...[
                                       const SizedBox(height: 12),
                                       Row(
                                         children: [
-                                          Icon(Icons.notes_rounded, size: 15, color: colors.onSurfaceVariant),
+                                          Icon(Icons.notes_rounded,
+                                              size: 15,
+                                              color: colors.onSurfaceVariant),
                                           const SizedBox(width: 7),
                                           Expanded(
                                             child: Text(
                                               item['reason'].toString().trim(),
                                               maxLines: 1,
                                               overflow: TextOverflow.ellipsis,
-                                              style: theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+                                              style: theme.textTheme.bodySmall
+                                                  ?.copyWith(
+                                                      color: colors
+                                                          .onSurfaceVariant),
                                             ),
                                           ),
                                         ],
@@ -621,17 +791,29 @@ class _LeaveScreenState extends State<LeaveScreen> with WidgetsBindingObserver {
                                           width: double.infinity,
                                           child: OutlinedButton.icon(
                                             style: OutlinedButton.styleFrom(
-                                              foregroundColor: canCancel ? colors.error : colors.primary,
+                                              foregroundColor: canCancel
+                                                  ? colors.error
+                                                  : colors.primary,
                                               side: BorderSide(
-                                                color: (canCancel ? colors.error : colors.primary).withValues(alpha: 0.45),
+                                                color: (canCancel
+                                                        ? colors.error
+                                                        : colors.primary)
+                                                    .withValues(alpha: 0.45),
                                               ),
-                                              padding: const EdgeInsets.symmetric(vertical: 10),
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                      vertical: 10),
                                             ),
                                             onPressed: isActionInProgress
                                                 ? null
-                                                : () => canCancel ? _cancel(item) : _earlyReturn(item),
+                                                : () => canCancel
+                                                    ? _cancel(item)
+                                                    : _earlyReturn(item),
                                             icon: Icon(
-                                              canCancel ? Icons.close_rounded : Icons.keyboard_return_rounded,
+                                              canCancel
+                                                  ? Icons.close_rounded
+                                                  : Icons
+                                                      .keyboard_return_rounded,
                                               size: 18,
                                             ),
                                             label: Text(
@@ -648,11 +830,15 @@ class _LeaveScreenState extends State<LeaveScreen> with WidgetsBindingObserver {
                                       ),
                                     if (isExpanded) ...[
                                       const SizedBox(height: 14),
-                                      Divider(height: 1, color: colors.outlineVariant.withValues(alpha: 0.55)),
+                                      Divider(
+                                          height: 1,
+                                          color: colors.outlineVariant
+                                              .withValues(alpha: 0.55)),
                                       const SizedBox(height: 12),
                                       Text(
                                         'Reason',
-                                        style: theme.textTheme.labelMedium?.copyWith(
+                                        style: theme.textTheme.labelMedium
+                                            ?.copyWith(
                                           fontWeight: FontWeight.w800,
                                           color: colors.onSurfaceVariant,
                                         ),
@@ -668,39 +854,56 @@ class _LeaveScreenState extends State<LeaveScreen> with WidgetsBindingObserver {
                                           padding: const EdgeInsets.all(12),
                                           decoration: BoxDecoration(
                                             color: isDark
-                                                ? colors.surfaceContainerHighest.withValues(alpha: 0.4)
+                                                ? colors.surfaceContainerHighest
+                                                    .withValues(alpha: 0.4)
                                                 : const Color(0xFFF8FAFC),
-                                            borderRadius: BorderRadius.circular(12),
+                                            borderRadius:
+                                                BorderRadius.circular(12),
                                             border: Border.all(
-                                              color: colors.outlineVariant.withValues(alpha: 0.45),
+                                              color: colors.outlineVariant
+                                                  .withValues(alpha: 0.45),
                                             ),
                                           ),
                                           child: Column(
-                                            children: days.whereType<Map>().map((day) {
-                                              final stateStr = _dayStateLabel(day['state'].toString());
+                                            children: days
+                                                .whereType<Map>()
+                                                .map((day) {
+                                              final stateStr = _dayStateLabel(
+                                                  day['state'].toString());
                                               return Padding(
-                                                padding: const EdgeInsets.symmetric(vertical: 4),
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                        vertical: 4),
                                                 child: Row(
                                                   children: [
                                                     Icon(
-                                                      Icons.calendar_today_outlined,
+                                                      Icons
+                                                          .calendar_today_outlined,
                                                       size: 14,
-                                                      color: colors.onSurfaceVariant,
+                                                      color: colors
+                                                          .onSurfaceVariant,
                                                     ),
                                                     const SizedBox(width: 8),
                                                     Expanded(
                                                       child: Text(
-                                                        _formatDate(day['leave_date']),
-                                                        style: theme.textTheme.bodySmall?.copyWith(
-                                                          fontWeight: FontWeight.w600,
+                                                        _formatDate(
+                                                            day['leave_date']),
+                                                        style: theme
+                                                            .textTheme.bodySmall
+                                                            ?.copyWith(
+                                                          fontWeight:
+                                                              FontWeight.w600,
                                                         ),
                                                       ),
                                                     ),
                                                     Text(
                                                       stateStr,
-                                                      style: theme.textTheme.labelSmall?.copyWith(
+                                                      style: theme
+                                                          .textTheme.labelSmall
+                                                          ?.copyWith(
                                                         color: colors.primary,
-                                                        fontWeight: FontWeight.w800,
+                                                        fontWeight:
+                                                            FontWeight.w800,
                                                       ),
                                                     ),
                                                   ],
@@ -811,21 +1014,28 @@ class _LeaveStatusCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: isDark ? colors.surfaceContainerLow : Colors.white,
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: colors.outlineVariant.withValues(alpha: 0.55)),
+        border:
+            Border.all(color: colors.outlineVariant.withValues(alpha: 0.55)),
       ),
       child: Column(
         children: [
           Icon(icon, size: 42, color: colors.primary),
           const SizedBox(height: 14),
-          Text(title, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
+          Text(title,
+              style: theme.textTheme.titleMedium
+                  ?.copyWith(fontWeight: FontWeight.w800)),
           const SizedBox(height: 8),
           Text(
             message,
             textAlign: TextAlign.center,
-            style: theme.textTheme.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
+            style: theme.textTheme.bodyMedium
+                ?.copyWith(color: colors.onSurfaceVariant),
           ),
           const SizedBox(height: 16),
-          OutlinedButton.icon(onPressed: onAction, icon: Icon(actionIcon), label: Text(actionLabel)),
+          OutlinedButton.icon(
+              onPressed: onAction,
+              icon: Icon(actionIcon),
+              label: Text(actionLabel)),
         ],
       ),
     );
