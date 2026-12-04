@@ -824,6 +824,7 @@ class _ProfileViewState extends State<_ProfileView> {
         _ProfileQuickAction(icon: Icons.receipt_long_rounded, label: "Tax documents", onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const TdsCertificatesScreen()))),
         _ProfileQuickAction(icon: Icons.settings_rounded, label: "App Settings", onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SettingsScreen()))),
         _ProfileQuickAction(icon: Icons.support_agent_rounded, label: "Help & Support", onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const HelpSupportScreen()))),
+        _ProfileQuickAction(icon: Icons.confirmation_number_outlined, label: "Contact Us", onTap: () => Navigator.of(context).pushNamed(AppRoutes.contactSupport)),
       ],
     );
   }
@@ -1003,6 +1004,12 @@ class _ProfileViewState extends State<_ProfileView> {
             title: "Help & Support",
             onTap: () => Navigator.of(context).push(
                 MaterialPageRoute(builder: (_) => const HelpSupportScreen())),
+          ),
+          Divider(height: 1, indent: 56, color: cs.outlineVariant.withValues(alpha: 0.5)),
+          _ProfileMenuTile(
+            icon: Icons.confirmation_number_outlined,
+            title: "Contact Us & Support Tickets",
+            onTap: () => Navigator.of(context).pushNamed(AppRoutes.contactSupport),
           ),
         ],
       ),

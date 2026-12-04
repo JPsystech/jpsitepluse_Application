@@ -144,6 +144,8 @@ class EngineerNotificationModel {
         return 'Attendance Notice';
       case 'RESIGNATION':
         return 'Resignation';
+      case 'SUPPORT_TICKET':
+        return 'Support Ticket';
       case 'SECURITY':
         return 'Security Notice';
       case 'GENERAL':
@@ -181,6 +183,8 @@ class EngineerNotificationModel {
         return Icons.touch_app_rounded;
       case 'RESIGNATION':
         return Icons.work_off_rounded;
+      case 'SUPPORT_TICKET':
+        return Icons.support_agent_rounded;
       case 'SECURITY':
         return Icons.security_rounded;
       default:
@@ -217,6 +221,8 @@ class EngineerNotificationModel {
         return const Color(0xFF7C3AED); // Purple
       case 'RESIGNATION':
         return const Color(0xFFF59E0B); // Amber / Gold
+      case 'SUPPORT_TICKET':
+        return const Color(0xFF2563EB); // Blue
       case 'SECURITY':
         return const Color(0xFFDC2626); // Red
       default:
