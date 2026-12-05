@@ -166,7 +166,7 @@ class HelpSupportScreen extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      "Contact Us & Support Tickets",
+                      "Support",
                       style: Theme.of(context).textTheme.titleSmall?.copyWith(
                             fontWeight: FontWeight.w800,
                             color: cs.onSurface,

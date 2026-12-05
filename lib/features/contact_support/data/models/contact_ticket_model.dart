@@ -165,9 +165,10 @@ class ContactTicketModel {
     );
   }
 
-  bool get isActive => status == 'OPEN' || status == 'IN_PROGRESS';
+  bool get isActive =>
+      status == 'OPEN' || status == 'IN_PROGRESS' || status == 'RESOLVED';
 
-  bool get canReopen => status == 'RESOLVED' || status == 'CLOSED';
+  bool get canReopen => status == 'CLOSED';
 
   bool get hasAdminReply =>
       (adminReply != null && adminReply!.trim().isNotEmpty) ||

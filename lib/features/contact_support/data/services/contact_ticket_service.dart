@@ -24,7 +24,7 @@ class ContactTicketService {
 
   static Future<List<ContactTicketModel>> getMyTickets() async {
     final dio = await ApiClient.instance.dio;
-    final response = await dio.get('/api/v1/contact-tickets/my');
+    final response = await dio.get('/api/v1/support-tickets/my');
     final data = response.data;
     if (data is List) {
       return data
@@ -37,7 +37,7 @@ class ContactTicketService {
 
   static Future<ContactTicketModel> getTicketById(String ticketId) async {
     final dio = await ApiClient.instance.dio;
-    final response = await dio.get('/api/v1/contact-tickets/my/$ticketId');
+    final response = await dio.get('/api/v1/support-tickets/my/$ticketId');
     final data = response.data;
     if (data is Map) {
       return ContactTicketModel.fromJson(Map<String, dynamic>.from(data));
@@ -65,7 +65,7 @@ class ContactTicketService {
     }
 
     final response = await dio.post(
-      '/api/v1/contact-tickets/my',
+      '/api/v1/support-tickets/my',
       data: FormData.fromMap(map),
     );
     final data = response.data;
@@ -89,7 +89,7 @@ class ContactTicketService {
     }
 
     final response = await dio.post(
-      '/api/v1/contact-tickets/my/$ticketId/reply',
+      '/api/v1/support-tickets/my/$ticketId/reply',
       data: FormData.fromMap(map),
     );
     final data = response.data;
@@ -105,7 +105,7 @@ class ContactTicketService {
   }) async {
     final dio = await ApiClient.instance.dio;
     final response = await dio.post(
-      '/api/v1/contact-tickets/my/$ticketId/reopen',
+      '/api/v1/support-tickets/my/$ticketId/reopen',
       data: {'reason': reason.trim()},
     );
     final data = response.data;

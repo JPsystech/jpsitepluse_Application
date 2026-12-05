@@ -1,5 +1,6 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -23,6 +24,8 @@ class ContactTicketDetailScreen extends StatefulWidget {
   State<ContactTicketDetailScreen> createState() =>
       _ContactTicketDetailScreenState();
 }
+
+enum _ReplyAttachmentSource { camera, files }
 
 class _ContactTicketDetailScreenState extends State<ContactTicketDetailScreen> {
   late ContactTicketModel _ticket;
@@ -120,7 +123,7 @@ class _ContactTicketDetailScreenState extends State<ContactTicketDetailScreen> {
     }
   }
 
-  Future<void> _pickReplyAttachment() async {
+  Future<void> _chooseReplyFile() async {
     final picked = await FilePicker.platform.pickFiles(
       type: FileType.custom,
       allowedExtensions: const ['pdf', 'jpg', 'jpeg', 'png'],
@@ -140,6 +143,68 @@ class _ContactTicketDetailScreenState extends State<ContactTicketDetailScreen> {
       _stagedFile = file;
       _composerError = null;
     });
+  }
+
+  Future<void> _takeReplyPhoto() async {
+    try {
+      final photo = await ImagePicker().pickImage(
+        source: ImageSource.camera,
+        imageQuality: 80,
+        maxWidth: 1800,
+        maxHeight: 1800,
+      );
+      if (photo == null || !mounted) return;
+      final bytes = await photo.readAsBytes();
+      if (bytes.length > 10 * 1024 * 1024) {
+        setState(() => _composerError = 'Photo must be 10 MB or smaller.');
+        return;
+      }
+      final fileName = photo.name.trim().isEmpty ? 'ticket-reply.jpg' : photo.name;
+      setState(() {
+        _stagedFile = PlatformFile(
+          name: fileName,
+          size: bytes.length,
+          bytes: bytes,
+        );
+        _composerError = null;
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(() => _composerError = 'Unable to open the camera. Please check camera permission.');
+      }
+    }
+  }
+
+  Future<void> _selectReplyAttachmentSource() async {
+    final source = await showModalBottomSheet<_ReplyAttachmentSource>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.camera_alt_outlined),
+              title: const Text('Take photo'),
+              subtitle: const Text('Capture a photo to send with your reply'),
+              onTap: () => Navigator.of(sheetContext).pop(_ReplyAttachmentSource.camera),
+            ),
+            ListTile(
+              leading: const Icon(Icons.attach_file_rounded),
+              title: const Text('Choose file'),
+              subtitle: const Text('PDF, JPG, JPEG, or PNG up to 10 MB'),
+              onTap: () => Navigator.of(sheetContext).pop(_ReplyAttachmentSource.files),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || source == null) return;
+    if (source == _ReplyAttachmentSource.camera) {
+      await _takeReplyPhoto();
+    } else {
+      await _chooseReplyFile();
+    }
   }
 
   Future<void> _sendReply() async {
@@ -598,7 +663,7 @@ class _ContactTicketDetailScreenState extends State<ContactTicketDetailScreen> {
                         ),
                       ),
                       Text(
-                        'Still facing this issue? Reopen to continue chatting.',
+                        'Still facing this issue? Reopen to continue the discussion.',
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: colors.onSurfaceVariant,
                           fontSize: 11.5,
@@ -686,8 +751,8 @@ class _ContactTicketDetailScreenState extends State<ContactTicketDetailScreen> {
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   IconButton(
-                    tooltip: 'Attach file (PDF, JPG, PNG)',
-                    onPressed: _sending ? null : _pickReplyAttachment,
+                    tooltip: 'Attach a photo or file',
+                    onPressed: _sending ? null : _selectReplyAttachmentSource,
                     icon: Icon(
                       Icons.attach_file_rounded,
                       color: colors.primary,
@@ -805,19 +870,6 @@ class _ContactTicketDetailScreenState extends State<ContactTicketDetailScreen> {
             ),
           ],
         ),
-        actions: [
-          IconButton(
-            icon: _refreshing
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.refresh_rounded),
-            tooltip: 'Refresh thread',
-            onPressed: _refreshing ? null : _refreshTicket,
-          ),
-        ],
       ),
       body: Column(
         children: [
@@ -1002,13 +1054,12 @@ class _ReopenTicketSheetState extends State<_ReopenTicketSheet> {
           ],
           const SizedBox(height: 20),
           Row(
-            mainAxisAlignment: MainAxisAlignment.end,
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               TextButton(
                 onPressed: _reopening ? null : () => Navigator.of(context).pop(),
                 child: const Text('Cancel'),
               ),
-              const SizedBox(width: 8),
               FilledButton.icon(
                 onPressed: _reopening ? null : _handleReopen,
                 icon: const Icon(Icons.refresh_rounded, size: 18),

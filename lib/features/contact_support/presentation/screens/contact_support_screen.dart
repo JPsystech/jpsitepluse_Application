@@ -1,5 +1,6 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 
 import 'package:sitepulse_engineer/core/config/app_config.dart';
@@ -17,7 +18,17 @@ class ContactSupportScreen extends StatefulWidget {
 }
 
 class _ContactSupportScreenState extends State<ContactSupportScreen> {
+  static const List<({String value, String label})> _statusFilters = [
+    (value: 'ALL', label: 'All tickets'),
+    (value: 'OPEN', label: 'Open'),
+    (value: 'IN_PROGRESS', label: 'In Progress'),
+    (value: 'RESOLVED', label: 'Resolved'),
+    (value: 'CLOSED', label: 'Closed'),
+  ];
+
   List<ContactTicketModel> _tickets = [];
+  String _statusFilter = 'ALL';
+  final Map<String, DateTime> _lastReadAdminReplyAt = {};
   bool _loading = true;
   bool _hasError = false;
 
@@ -56,14 +67,38 @@ class _ContactSupportScreenState extends State<ContactSupportScreen> {
     return DateFormat(AppConfig.dateFormat).format(date);
   }
 
+  DateTime? _latestAdminReplyAt(ContactTicketModel ticket) {
+    for (final event in ticket.events.reversed) {
+      if (event.eventType == 'REPLY' && !event.isEngineer) {
+        return event.createdAt;
+      }
+    }
+    return ticket.hasAdminReply ? ticket.updatedAt : null;
+  }
+
+  bool _hasUnreadAdminReply(ContactTicketModel ticket) {
+    final latestReplyAt = _latestAdminReplyAt(ticket);
+    if (latestReplyAt == null) return false;
+    final lastReadAt = _lastReadAdminReplyAt[ticket.id];
+    return lastReadAt == null || latestReplyAt.isAfter(lastReadAt);
+  }
+
   Future<void> _openTicketChat(ContactTicketModel ticket) async {
+    final latestReplyAt = _latestAdminReplyAt(ticket);
+    if (latestReplyAt != null) {
+      setState(() => _lastReadAdminReplyAt[ticket.id] = latestReplyAt);
+    }
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => ContactTicketDetailScreen(
           initialTicket: ticket,
           onTicketUpdated: (updated) {
             if (!mounted) return;
+            final latestReplyAt = _latestAdminReplyAt(updated);
             setState(() {
+              if (latestReplyAt != null) {
+                _lastReadAdminReplyAt[updated.id] = latestReplyAt;
+              }
               _tickets = _tickets
                   .map((t) => t.id == updated.id ? updated : t)
                   .toList();
@@ -87,22 +122,97 @@ class _ContactSupportScreenState extends State<ContactSupportScreen> {
     await _loadTickets();
   }
 
+  Future<void> _openStatusFilter() async {
+    var draftStatus = _statusFilter;
+    final applied = await showModalBottomSheet<bool>(
+      context: context,
+      showDragHandle: true,
+      useSafeArea: true,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (sheetContext, setSheetState) => Padding(
+          padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Filter support tickets',
+                style: Theme.of(sheetContext)
+                    .textTheme
+                    .titleLarge
+                    ?.copyWith(fontWeight: FontWeight.w900),
+              ),
+              const SizedBox(height: 20),
+              AppDropdownField<String>(
+                value: draftStatus,
+                label: 'Status',
+                icon: const Icon(Icons.keyboard_arrow_down_rounded),
+                items: _statusFilters
+                    .map(
+                      (filter) => DropdownMenuItem<String>(
+                        value: filter.value,
+                        child: Text(filter.label),
+                      ),
+                    )
+                    .toList(),
+                onChanged: (value) => setSheetState(
+                  () => draftStatus = value ?? 'ALL',
+                ),
+              ),
+              const SizedBox(height: 32),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () {
+                        draftStatus = 'ALL';
+                        Navigator.of(sheetContext).pop(true);
+                      },
+                      child: const Text('Clear'),
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: FilledButton(
+                      onPressed: () => Navigator.of(sheetContext).pop(true),
+                      child: const Text('Apply'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    if (applied == true && mounted) {
+      setState(() => _statusFilter = draftStatus);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
     final activeCount = _tickets.where((t) => t.isActive).length;
+    final filteredTickets = _statusFilter == 'ALL'
+        ? _tickets
+        : _tickets.where((ticket) => ticket.status == _statusFilter).toList();
 
     return Scaffold(
       backgroundColor: isDark ? colors.surface : const Color(0xFFF6F8FC),
       appBar: AppBar(
-        title: const Text('Contact & Support'),
+        title: const Text('Support Tickets'),
         actions: [
           IconButton(
-            icon: const Icon(Icons.refresh_rounded),
-            tooltip: 'Refresh support tickets',
-            onPressed: _loading ? null : _loadTickets,
+            icon: Badge(
+              isLabelVisible: _statusFilter != 'ALL',
+              child: const Icon(Icons.filter_alt_outlined),
+            ),
+            tooltip: 'Filter by status',
+            onPressed: _loading ? null : _openStatusFilter,
           ),
         ],
       ),
@@ -144,22 +254,31 @@ class _ContactSupportScreenState extends State<ContactSupportScreen> {
                       icon: Icons.support_agent_rounded,
                       title: 'No support tickets yet',
                       message:
-                          'Have a question about attendance, payroll, leave, or the app? Submit a ticket and chat with support right here.',
+                          'Have a question about attendance, payroll, leave, or the app? Submit a ticket and receive support here.',
                       actionLabel: 'New ticket',
                       actionIcon: Icons.add_comment_rounded,
                       onAction: _openCreateTicketSheet,
                     )
                   else
-                    ..._tickets.map(
+                    ...filteredTickets.map(
                       (ticket) => Padding(
                         padding: const EdgeInsets.only(bottom: 12),
                         child: _ContactTicketListCard(
                           key: ValueKey(ticket.id),
                           ticket: ticket,
                           formattedDate: _formatDate(ticket.createdAt),
+                          showUnreadReply: _hasUnreadAdminReply(ticket),
                           onTap: () => _openTicketChat(ticket),
                         ),
                       ),
+                    ),
+                  if (!_loading && _tickets.isNotEmpty && filteredTickets.isEmpty)
+                    _ContactStatusCard(
+                      icon: Icons.filter_alt_off_rounded,
+                      title: 'No ${_statusFilters.firstWhere((filter) => filter.value == _statusFilter).label.toLowerCase()}',
+                      message: 'Choose another status filter or pull down to refresh.',
+                      actionLabel: 'Show all tickets',
+                      onAction: () => setState(() => _statusFilter = 'ALL'),
                     ),
                 ]),
               ),
@@ -170,6 +289,8 @@ class _ContactSupportScreenState extends State<ContactSupportScreen> {
     );
   }
 }
+
+enum _TicketAttachmentSource { camera, files }
 
 class _CreateTicketSheet extends StatefulWidget {
   const _CreateTicketSheet();
@@ -212,7 +333,7 @@ class _CreateTicketSheetState extends State<_CreateTicketSheet> {
     super.dispose();
   }
 
-  Future<void> _pickFile() async {
+  Future<void> _chooseFile() async {
     final picked = await FilePicker.platform.pickFiles(
       type: FileType.custom,
       allowedExtensions: const ['pdf', 'jpg', 'jpeg', 'png'],
@@ -232,6 +353,68 @@ class _CreateTicketSheetState extends State<_CreateTicketSheet> {
       _selectedFile = file;
       _fileError = null;
     });
+  }
+
+  Future<void> _takePhoto() async {
+    try {
+      final photo = await ImagePicker().pickImage(
+        source: ImageSource.camera,
+        imageQuality: 80,
+        maxWidth: 1800,
+        maxHeight: 1800,
+      );
+      if (photo == null || !mounted) return;
+      final bytes = await photo.readAsBytes();
+      if (bytes.length > 10 * 1024 * 1024) {
+        setState(() => _fileError = 'Photo must be 10 MB or smaller.');
+        return;
+      }
+      final fileName = photo.name.trim().isEmpty ? 'ticket-photo.jpg' : photo.name;
+      setState(() {
+        _selectedFile = PlatformFile(
+          name: fileName,
+          size: bytes.length,
+          bytes: bytes,
+        );
+        _fileError = null;
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(() => _fileError = 'Unable to open the camera. Please check camera permission.');
+      }
+    }
+  }
+
+  Future<void> _selectAttachmentSource() async {
+    final source = await showModalBottomSheet<_TicketAttachmentSource>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.camera_alt_outlined),
+              title: const Text('Take photo'),
+              subtitle: const Text('Capture a screenshot or document'),
+              onTap: () => Navigator.of(sheetContext).pop(_TicketAttachmentSource.camera),
+            ),
+            ListTile(
+              leading: const Icon(Icons.attach_file_rounded),
+              title: const Text('Choose file'),
+              subtitle: const Text('PDF, JPG, JPEG, or PNG up to 10 MB'),
+              onTap: () => Navigator.of(sheetContext).pop(_TicketAttachmentSource.files),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || source == null) return;
+    if (source == _TicketAttachmentSource.camera) {
+      await _takePhoto();
+    } else {
+      await _chooseFile();
+    }
   }
 
   Future<void> _handleSubmit() async {
@@ -302,14 +485,14 @@ class _CreateTicketSheetState extends State<_CreateTicketSheet> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            'Contact Support',
+            'Support Tickets',
             style: theme.textTheme.titleLarge?.copyWith(
               fontWeight: FontWeight.bold,
             ),
           ),
           const SizedBox(height: 6),
           Text(
-            'Raise a support ticket and chat with our admin support team.',
+            'Raise a support ticket and communicate with our admin support team.',
             style: theme.textTheme.bodyMedium?.copyWith(
               color: colors.onSurfaceVariant,
             ),
@@ -409,7 +592,7 @@ class _CreateTicketSheetState extends State<_CreateTicketSheet> {
             fileName: _selectedFile?.name,
             fileSizeBytes: _selectedFile?.size,
             enabled: !_submitting,
-            onTap: _pickFile,
+            onTap: _selectAttachmentSource,
             onClear: () => setState(() {
               _selectedFile = null;
               _fileError = null;
@@ -462,13 +645,12 @@ class _CreateTicketSheetState extends State<_CreateTicketSheet> {
           ],
           const SizedBox(height: 22),
           Row(
-            mainAxisAlignment: MainAxisAlignment.end,
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               TextButton(
                 onPressed: _submitting ? null : () => Navigator.of(context).pop(),
                 child: const Text('Cancel'),
               ),
-              const SizedBox(width: 8),
               FilledButton(
                 onPressed: _submitting ? null : _handleSubmit,
                 child: Text(_submitting ? 'Submitting...' : 'Submit Ticket'),
@@ -524,7 +706,7 @@ class _ContactIntroBanner extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Contact & Support',
+                  'Support Tickets',
                   style: Theme.of(context).textTheme.titleMedium?.copyWith(
                         color: Colors.white,
                         fontWeight: FontWeight.w800,
@@ -624,11 +806,13 @@ class _ContactTicketListCard extends StatelessWidget {
     super.key,
     required this.ticket,
     required this.formattedDate,
+    required this.showUnreadReply,
     required this.onTap,
   });
 
   final ContactTicketModel ticket;
   final String formattedDate;
+  final bool showUnreadReply;
   final VoidCallback onTap;
 
   ({Color bg, Color fg}) _statusColors(String status) {
@@ -666,8 +850,9 @@ class _ContactTicketListCard extends StatelessWidget {
     final prColors = _priorityColors(ticket.priority);
     final hasAttachment = ticket.attachmentFilename != null &&
         ticket.attachmentFilename!.trim().isNotEmpty;
-    final replyCount =
-        ticket.events.where((e) => e.eventType == 'REPLY').length;
+    final replyCount = ticket.events
+        .where((event) => event.eventType == 'REPLY' && !event.isEngineer)
+        .length;
 
     return Container(
       decoration: BoxDecoration(
@@ -832,7 +1017,7 @@ class _ContactTicketListCard extends StatelessWidget {
                           ],
                         ),
                       ),
-                    if (ticket.hasAdminReply)
+                    if (showUnreadReply)
                       Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 8,
@@ -864,40 +1049,6 @@ class _ContactTicketListCard extends StatelessWidget {
                           ],
                         ),
                       ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        ticket.latestPreview,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: colors.onSurfaceVariant,
-                          height: 1.4,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          ticket.canReopen ? 'Open / Reopen' : 'Open chat',
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: colors.primary,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        Icon(
-                          Icons.chevron_right_rounded,
-                          size: 18,
-                          color: colors.primary,
-                        ),
-                      ],
-                    ),
                   ],
                 ),
               ],
