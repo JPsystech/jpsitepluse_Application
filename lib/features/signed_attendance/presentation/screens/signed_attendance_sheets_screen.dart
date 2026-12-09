@@ -450,13 +450,19 @@ class _SignedAttendanceSheetsScreenState
     return DateTime.tryParse(raw.length == 7 ? '$raw-01' : raw);
   }
 
-  List<int> get _availableYears => _sheets
-      .map(_sheetMonth)
-      .whereType<DateTime>()
-      .map((month) => month.year)
-      .toSet()
-      .toList()
-    ..sort((left, right) => right.compareTo(left));
+  List<int> get _availableYears {
+    final years = <int>{
+      DateTime.now().year,
+      ..._sheets
+          .map(_sheetMonth)
+          .whereType<DateTime>()
+          .map((month) => month.year),
+    };
+    if (_yearFilter != null) {
+      years.add(_yearFilter!);
+    }
+    return years.toList()..sort((left, right) => right.compareTo(left));
+  }
 
   List<Map<String, dynamic>> get _visibleSheets => _yearFilter == null
       ? _sheets
@@ -465,7 +471,9 @@ class _SignedAttendanceSheetsScreenState
           .toList();
 
   Future<void> _openYearFilter() async {
-    int? draftYear = _yearFilter;
+    final years = _availableYears;
+    int? draftYear =
+        _yearFilter != null && years.contains(_yearFilter) ? _yearFilter : null;
     final applied = await showModalBottomSheet<bool>(
       context: context,
       showDragHandle: true,
@@ -490,7 +498,7 @@ class _SignedAttendanceSheetsScreenState
                 items: [
                   const DropdownMenuItem<int?>(
                       value: null, child: Text('All years')),
-                  ..._availableYears.map((year) => DropdownMenuItem<int?>(
+                  ...years.map((year) => DropdownMenuItem<int?>(
                       value: year, child: Text(year.toString()))),
                 ],
                 onChanged: (value) => setSheetState(() => draftYear = value),
