@@ -102,6 +102,8 @@ class EngineerDocument {
       ".jpeg",
       ".png",
       ".webp",
+      ".gif",
+      ".bmp",
       ".doc",
       ".docx"
     ]) {
@@ -115,13 +117,15 @@ class EngineerDocument {
       ".jpeg",
       ".png",
       ".webp",
+      ".gif",
+      ".bmp",
       ".doc",
       ".docx"
     ]) {
       if (url.endsWith(e)) return e;
     }
 
-    final ct = (contentType ?? "").trim().toLowerCase();
+    final ct = (contentType ?? "").trim().toLowerCase().split(';').first.trim();
     if (ct == "application/pdf") return ".pdf";
     if (ct == "application/msword") return ".doc";
     if (ct ==
@@ -131,8 +135,10 @@ class EngineerDocument {
     if (ct == "image/png") return ".png";
     if (ct == "image/webp") return ".webp";
     if (ct == "image/jpeg" || ct == "image/jpg") return ".jpg";
+    if (ct == "image/gif") return ".gif";
+    if (ct == "image/bmp") return ".bmp";
 
-    return ".pdf";
+    return ".bin";
   }
 
   String get downloadFileName {

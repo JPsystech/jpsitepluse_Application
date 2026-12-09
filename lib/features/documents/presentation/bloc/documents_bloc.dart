@@ -5,11 +5,10 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:equatable/equatable.dart';
 import 'package:dio/dio.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:flutter/services.dart';
 
 import 'package:sitepulse_engineer/features/documents/data/services/documents_service.dart';
 import 'package:sitepulse_engineer/shared/models/engineer_document_model.dart';
-import 'package:sitepulse_engineer/core/storage/session_store.dart';
 import 'package:sitepulse_engineer/core/storage/offline_sync_store.dart';
 import 'package:sitepulse_engineer/core/error/error_handler.dart';
 
@@ -19,6 +18,7 @@ part 'documents_event.dart';
 part 'documents_state.dart';
 
 class DocumentsBloc extends Bloc<DocumentsEvent, DocumentsState> {
+  static const _downloadsChannel = MethodChannel('com.jpsystech.sitepluse/downloads');
   final DocumentsService _documentService;
 
   DocumentsBloc({DocumentsService? documentService})
@@ -29,29 +29,6 @@ class DocumentsBloc extends Bloc<DocumentsEvent, DocumentsState> {
     on<ViewDocumentRequested>(_onViewDocumentRequested);
     on<DownloadDocumentToPhoneRequested>(_onDownloadDocumentToPhoneRequested);
     on<DeleteDocumentRequested>(_onDeleteDocumentRequested);
-  }
-
-  String? get _ndtExpiryKey {
-    final engineerId = (SessionStore.current?.engineer.id ?? "").trim();
-    if (engineerId.isEmpty) return null;
-    return "sitepulse_ndt_expiry_$engineerId";
-  }
-
-  Future<DateTime?> _loadNdtExpiryDate() async {
-    final key = _ndtExpiryKey;
-    if (key == null) return null;
-    final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(key);
-    if (raw == null || raw.trim().isEmpty) return null;
-    return DateTime.tryParse(raw);
-  }
-
-  Future<void> _saveNdtExpiryDate(DateTime date) async {
-    final key = _ndtExpiryKey;
-    if (key == null) return;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(
-        key, DateTime(date.year, date.month, date.day).toIso8601String());
   }
 
   String _friendlyUploadError(String message) {
@@ -77,7 +54,6 @@ class DocumentsBloc extends Bloc<DocumentsEvent, DocumentsState> {
     }
 
     try {
-      final ndtDate = await _loadNdtExpiryDate();
       final docs =
           await _documentService.listDocuments(token: event.sessionToken);
 
@@ -127,7 +103,6 @@ class DocumentsBloc extends Bloc<DocumentsEvent, DocumentsState> {
       emit(state.copyWith(
         status: DocumentsStatus.loaded,
         documents: docs,
-        ndtExpiryDate: ndtDate,
         clearOneOffs: true,
       ));
     } catch (e) {
@@ -178,13 +153,6 @@ class DocumentsBloc extends Bloc<DocumentsEvent, DocumentsState> {
       final file = File("${tempDir.path}${Platform.pathSeparator}$safeName");
       await file.writeAsBytes(event.bytes, flush: true);
 
-      DateTime? newNdtDate = state.ndtExpiryDate;
-      if (event.documentType == "ndt" && event.ndtExpiryDate != null) {
-        await _saveNdtExpiryDate(event.ndtExpiryDate!);
-        newNdtDate = DateTime(event.ndtExpiryDate!.year,
-            event.ndtExpiryDate!.month, event.ndtExpiryDate!.day);
-      }
-
       // Automatically reload documents after success
       final docs =
           await _documentService.listDocuments(token: event.sessionToken);
@@ -195,7 +163,6 @@ class DocumentsBloc extends Bloc<DocumentsEvent, DocumentsState> {
       emit(state.copyWith(
         documents: docs,
         busyKeys: updatedBusyKeys,
-        ndtExpiryDate: newNdtDate,
         snackbarMessage: "Document uploaded successfully",
         isErrorSnackbar: false,
         clearOneOffs: false,
@@ -222,21 +189,12 @@ class DocumentsBloc extends Bloc<DocumentsEvent, DocumentsState> {
             "content_type": event.contentType,
             "size_bytes": event.sizeBytes,
             "file_extension": event.fileExtension,
-            "ndt_expiry_date": event.ndtExpiryDate?.toIso8601String(),
             "field_values": event.fieldValues,
             "local_file_path": file.path,
           });
 
-          DateTime? newNdtDate = state.ndtExpiryDate;
-          if (event.documentType == "ndt" && event.ndtExpiryDate != null) {
-            await _saveNdtExpiryDate(event.ndtExpiryDate!);
-            newNdtDate = DateTime(event.ndtExpiryDate!.year,
-                event.ndtExpiryDate!.month, event.ndtExpiryDate!.day);
-          }
-
           emit(state.copyWith(
             busyKeys: updatedBusyKeys,
-            ndtExpiryDate: newNdtDate,
             snackbarMessage: "Document queued for offline upload",
             isErrorSnackbar: false,
             clearOneOffs: false,
@@ -271,7 +229,7 @@ class DocumentsBloc extends Bloc<DocumentsEvent, DocumentsState> {
     final ct = doc.contentType.trim().toLowerCase();
     if (ct.startsWith("image/")) return true;
     final ext = doc.effectiveFileName.split('.').last.toLowerCase();
-    return ext == "jpg" || ext == "jpeg" || ext == "png" || ext == "webp";
+    return const {"jpg", "jpeg", "png", "webp", "gif", "bmp"}.contains(ext);
   }
 
   Future<void> _onViewDocumentRequested(
@@ -283,10 +241,14 @@ class DocumentsBloc extends Bloc<DocumentsEvent, DocumentsState> {
 
     try {
       final url = event.document.fileUrl.trim();
-      final isImage = _isImageDocument(event.document);
+      var isImage = _isImageDocument(event.document);
       
       // If it's an offline queued document, the URL is actually a local file path
       if (File(url).existsSync()) {
+        final detectedExtension = _extensionFromBytes(await File(url).readAsBytes());
+        if (detectedExtension.isNotEmpty) {
+          isImage = _isImageExtension(detectedExtension);
+        }
         final updatedBusyKeys = Set<String>.from(state.busyKeys)..remove(event.busyKey);
         emit(state.copyWith(
           busyKeys: updatedBusyKeys,
@@ -298,8 +260,8 @@ class DocumentsBloc extends Bloc<DocumentsEvent, DocumentsState> {
       }
 
       final tempDir = await getTemporaryDirectory();
-      final safeName = event.document.downloadFileName;
-      final file = File("${tempDir.path}${Platform.pathSeparator}$safeName");
+      var safeName = event.document.downloadFileName;
+      var file = File("${tempDir.path}${Platform.pathSeparator}$safeName");
       
       // If the file already exists locally, use the cached version directly
       if (!(await file.exists())) {
@@ -318,6 +280,17 @@ class DocumentsBloc extends Bloc<DocumentsEvent, DocumentsState> {
           throw "Failed to download file";
         }
         await file.writeAsBytes(response.data as List<int>, flush: true);
+      }
+
+      final detectedExtension = _extensionFromBytes(await file.readAsBytes());
+      if (detectedExtension.isNotEmpty) {
+        isImage = _isImageExtension(detectedExtension);
+        if (safeName.toLowerCase().endsWith('.bin')) {
+          final resolvedName = '${safeName.substring(0, safeName.length - 4)}$detectedExtension';
+          final resolvedFile = File("${tempDir.path}${Platform.pathSeparator}$resolvedName");
+          if (!await resolvedFile.exists()) await file.copy(resolvedFile.path);
+          file = resolvedFile;
+        }
       }
 
       final updatedBusyKeys = Set<String>.from(state.busyKeys)
@@ -358,35 +331,17 @@ class DocumentsBloc extends Bloc<DocumentsEvent, DocumentsState> {
         throw "File URL is not available.";
       }
 
-      final safeName = event.document.downloadFileName;
-
-      Directory? targetDir;
-      if (Platform.isAndroid) {
-        final downloadDir = Directory("/storage/emulated/0/Download");
-        if (await downloadDir.exists()) {
-          targetDir = downloadDir;
-        } else {
-          final extDirs = await getExternalStorageDirectories(type: StorageDirectory.downloads);
-          if (extDirs != null && extDirs.isNotEmpty) {
-            targetDir = extDirs.first;
-          } else {
-            targetDir = await getExternalStorageDirectory() ?? await getApplicationDocumentsDirectory();
-          }
-        }
-      } else {
-        targetDir = await getApplicationDocumentsDirectory();
-      }
-
-      final targetFile = File("${targetDir.path}${Platform.pathSeparator}$safeName");
+      var safeName = event.document.downloadFileName;
 
       // Check if file is in local cache or offline queue first
       final tempDir = await getTemporaryDirectory();
       final cachedFile = File("${tempDir.path}${Platform.pathSeparator}$safeName");
+      late final Uint8List bytes;
 
       if (File(url).existsSync()) {
-        await File(url).copy(targetFile.path);
+        bytes = await File(url).readAsBytes();
       } else if (await cachedFile.exists()) {
-        await cachedFile.copy(targetFile.path);
+        bytes = await cachedFile.readAsBytes();
       } else {
         final dio = await ApiClient.instance.dio;
         String absoluteUrl = url;
@@ -402,14 +357,38 @@ class DocumentsBloc extends Bloc<DocumentsEvent, DocumentsState> {
         if (response.statusCode != null && (response.statusCode! < 200 || response.statusCode! >= 300)) {
           throw "Failed to download file";
         }
-        await targetFile.writeAsBytes(response.data as List<int>, flush: true);
+        bytes = Uint8List.fromList(List<int>.from(response.data as List<int>));
+      }
+
+      if (safeName.toLowerCase().endsWith('.bin')) {
+        final detectedExtension = _extensionFromBytes(bytes);
+        if (detectedExtension.isNotEmpty) {
+          safeName = '${safeName.substring(0, safeName.length - 4)}$detectedExtension';
+        }
+      }
+
+      final mimeType = event.document.contentType.trim().isEmpty
+          ? _mimeTypeForFileName(safeName)
+          : event.document.contentType.trim().toLowerCase().split(';').first.trim();
+      if (Platform.isAndroid || Platform.isIOS) {
+        await _downloadsChannel.invokeMethod<String>('saveFileToDownloads', {
+          'fileName': safeName,
+          'mimeType': mimeType,
+          'bytes': bytes,
+        });
+      } else {
+        final targetDir = await getApplicationDocumentsDirectory();
+        await File("${targetDir.path}${Platform.pathSeparator}$safeName")
+            .writeAsBytes(bytes, flush: true);
       }
 
       final updatedBusyKeys = Set<String>.from(state.busyKeys)..remove(event.busyKey);
 
       emit(state.copyWith(
         busyKeys: updatedBusyKeys,
-        snackbarMessage: "Saved to Downloads: $safeName",
+        snackbarMessage: Platform.isIOS
+            ? "Choose a location in Files to save: $safeName"
+            : "Saved to Downloads: $safeName",
         isErrorSnackbar: false,
         clearOneOffs: false,
       ));
@@ -427,6 +406,32 @@ class DocumentsBloc extends Bloc<DocumentsEvent, DocumentsState> {
       ));
     }
   }
+
+  String _mimeTypeForFileName(String fileName) {
+    final ext = fileName.split('.').last.toLowerCase();
+    const values = {
+      'pdf': 'application/pdf', 'jpg': 'image/jpeg', 'jpeg': 'image/jpeg',
+      'png': 'image/png', 'webp': 'image/webp', 'gif': 'image/gif',
+      'bmp': 'image/bmp', 'doc': 'application/msword',
+      'docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    };
+    return values[ext] ?? 'application/octet-stream';
+  }
+
+  String _extensionFromBytes(Uint8List bytes) {
+    if (bytes.length >= 4 && String.fromCharCodes(bytes.take(4)) == '%PDF') return '.pdf';
+    if (bytes.length >= 8 && bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4e && bytes[3] == 0x47) return '.png';
+    if (bytes.length >= 3 && bytes[0] == 0xff && bytes[1] == 0xd8 && bytes[2] == 0xff) return '.jpg';
+    if (bytes.length >= 6 &&
+        (String.fromCharCodes(bytes.take(6)) == 'GIF89a' ||
+            String.fromCharCodes(bytes.take(6)) == 'GIF87a')) return '.gif';
+    if (bytes.length >= 12 && String.fromCharCodes(bytes.take(4)) == 'RIFF' && String.fromCharCodes(bytes.sublist(8, 12)) == 'WEBP') return '.webp';
+    return '';
+  }
+
+  bool _isImageExtension(String extension) =>
+      const {'.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp'}
+          .contains(extension.toLowerCase());
 
   Future<void> _onDeleteDocumentRequested(
       DeleteDocumentRequested event, Emitter<DocumentsState> emit) async {

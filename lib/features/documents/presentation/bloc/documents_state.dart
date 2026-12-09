@@ -6,7 +6,6 @@ class DocumentsState extends Equatable {
   final DocumentsStatus status;
   final List<EngineerDocument> documents;
   final Set<String> busyKeys;
-  final DateTime? ndtExpiryDate;
   final String errorMessage;
 
   // For one-off events
@@ -19,7 +18,6 @@ class DocumentsState extends Equatable {
     this.status = DocumentsStatus.initial,
     this.documents = const [],
     this.busyKeys = const {},
-    this.ndtExpiryDate,
     this.errorMessage = "",
     this.downloadedFilePath,
     this.isImageDownloaded = false,
@@ -31,7 +29,6 @@ class DocumentsState extends Equatable {
     DocumentsStatus? status,
     List<EngineerDocument>? documents,
     Set<String>? busyKeys,
-    DateTime? ndtExpiryDate,
     String? errorMessage,
     String? downloadedFilePath,
     bool? isImageDownloaded,
@@ -43,7 +40,6 @@ class DocumentsState extends Equatable {
       status: status ?? this.status,
       documents: documents ?? this.documents,
       busyKeys: busyKeys ?? this.busyKeys,
-      ndtExpiryDate: ndtExpiryDate ?? this.ndtExpiryDate,
       errorMessage: errorMessage ?? this.errorMessage,
       downloadedFilePath:
           clearOneOffs ? null : (downloadedFilePath ?? this.downloadedFilePath),
@@ -61,7 +57,6 @@ class DocumentsState extends Equatable {
         status,
         documents,
         busyKeys,
-        ndtExpiryDate,
         errorMessage,
         downloadedFilePath,
         isImageDownloaded,

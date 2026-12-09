@@ -27,7 +27,6 @@ class UploadDocumentRequested extends DocumentsEvent {
   final String contentType;
   final int sizeBytes;
   final String fileExtension;
-  final DateTime? ndtExpiryDate;
   final Map<String, dynamic> fieldValues;
   final String busyKey;
 
@@ -40,7 +39,6 @@ class UploadDocumentRequested extends DocumentsEvent {
     required this.contentType,
     required this.sizeBytes,
     required this.fileExtension,
-    this.ndtExpiryDate,
     this.fieldValues = const {},
     required this.busyKey,
   });
@@ -55,7 +53,6 @@ class UploadDocumentRequested extends DocumentsEvent {
         contentType,
         sizeBytes,
         fileExtension,
-        ndtExpiryDate,
         fieldValues,
         busyKey,
       ];

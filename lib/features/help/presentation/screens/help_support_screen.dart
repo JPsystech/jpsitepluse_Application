@@ -1,9 +1,39 @@
 import "package:flutter/material.dart";
 import "package:url_launcher/url_launcher.dart";
 import "package:sitepulse_engineer/core/router/app_routes.dart";
+import "package:sitepulse_engineer/core/network/api_client.dart";
+import "package:sitepulse_engineer/core/storage/credential_store.dart";
 
-class HelpSupportScreen extends StatelessWidget {
+class HelpSupportScreen extends StatefulWidget {
   const HelpSupportScreen({super.key});
+
+  @override
+  State<HelpSupportScreen> createState() => _HelpSupportScreenState();
+}
+
+class _HelpSupportScreenState extends State<HelpSupportScreen> {
+  late final Future<Map<String, String>> _contactFuture = _loadVendorContact();
+
+  Future<Map<String, String>> _loadVendorContact() async {
+    try {
+      final credentials = await CredentialStore.getCredentials();
+      final vendorCode = credentials?['vendorCode']?.trim() ?? '';
+      if (vendorCode.isEmpty) return const {};
+      final client = await ApiClient.instance.dio;
+      final response = await client.get('/api/v1/public/branding/$vendorCode');
+      final data = response.data is Map ? Map<String, dynamic>.from(response.data as Map) : const <String, dynamic>{};
+      return {
+        'email': data['support_email']?.toString().trim() ?? '',
+        'phone': (data['support_phone']?.toString().trim().isNotEmpty == true
+                ? data['support_phone']?.toString().trim()
+                : data['contact_person_phone']?.toString().trim()) ?? '',
+        'officeDays': data['office_days']?.toString().trim() ?? '',
+        'officeHours': data['office_hours']?.toString().trim() ?? '',
+      };
+    } catch (_) {
+      return const {};
+    }
+  }
 
   Future<void> _launchEmail(String email) async {
     final Uri emailUri = Uri(
@@ -26,6 +56,7 @@ class HelpSupportScreen extends StatelessWidget {
     }
   }
 
+  @override
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
@@ -57,7 +88,10 @@ class HelpSupportScreen extends StatelessWidget {
 
               _buildSectionTitle(context, "Contact Information"),
               const SizedBox(height: 12),
-              _buildContactCard(context, cs),
+              FutureBuilder<Map<String, String>>(
+                future: _contactFuture,
+                builder: (context, snapshot) => _buildContactCard(context, cs, snapshot.data ?? const {}),
+              ),
               const SizedBox(height: 32),
 
               _buildSectionTitle(context, "Frequently Asked Questions"),
@@ -209,7 +243,11 @@ class HelpSupportScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildContactCard(BuildContext context, ColorScheme cs) {
+  Widget _buildContactCard(BuildContext context, ColorScheme cs, Map<String, String> contact) {
+    final email = contact['email']?.isNotEmpty == true ? contact['email']! : 'Support email unavailable';
+    final phone = contact['phone']?.isNotEmpty == true ? contact['phone']! : 'Helpline unavailable';
+    final officeDays = contact['officeDays']?.isNotEmpty == true ? contact['officeDays']! : 'Mon - Sat';
+    final officeHours = contact['officeHours']?.isNotEmpty == true ? contact['officeHours']! : '9:30AM to 6:30PM';
     return Card(
       elevation: 0,
       margin: EdgeInsets.zero,
@@ -224,23 +262,23 @@ class HelpSupportScreen extends StatelessWidget {
             context: context,
             icon: Icons.email_rounded,
             title: "Support Email",
-            subtitle: "info@jpsystech.in",
-            onTap: () => _launchEmail("info@jpsystech.in"),
+            subtitle: email,
+            onTap: email == 'Support email unavailable' ? null : () => _launchEmail(email),
           ),
           Divider(height: 1, indent: 56, color: cs.outlineVariant.withValues(alpha: 0.5)),
           _buildContactRow(
             context: context,
             icon: Icons.phone_rounded,
             title: "Helpline",
-            subtitle: "+91 93133 61114",
-            onTap: () => _launchPhone("+919313361114"),
+            subtitle: phone,
+            onTap: phone == 'Helpline unavailable' ? null : () => _launchPhone(phone),
           ),
           Divider(height: 1, indent: 56, color: cs.outlineVariant.withValues(alpha: 0.5)),
           _buildContactRow(
             context: context,
             icon: Icons.access_time_filled_rounded,
             title: "Office Hours",
-            subtitle: "Mon - Sat, 9:30 AM to 6:30 PM",
+            subtitle: "$officeDays, $officeHours",
             onTap: null,
           ),
         ],

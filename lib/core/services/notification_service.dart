@@ -191,7 +191,7 @@ class NotificationService {
     final fcm = _fcm;
     if (fcm == null) return;
     // App opened from background state by tapping notification
-    FirebaseMessaging.onMessageOpenedApp.listen((RemoteMessage message) {
+    FirebaseMessaging.onMessageOpenedApp.listen((RemoteMessage message) async {
       debugPrint('[FCM OpenedApp] User tapped notification: ${message.data}');
       final payloadMap = Map<String, dynamic>.from(message.data);
       if (message.notification?.title != null && !payloadMap.containsKey('title')) {
@@ -200,7 +200,8 @@ class NotificationService {
       if (message.notification?.body != null && !payloadMap.containsKey('body')) {
         payloadMap['body'] = message.notification!.body;
       }
-      NotificationRouter.handleNotificationClick(payloadMap);
+      await _acknowledgeNotificationOpened(payloadMap);
+      await NotificationRouter.handleNotificationClick(payloadMap);
     });
 
     // App launched from terminated state by tapping notification
@@ -214,8 +215,9 @@ class NotificationService {
         if (message.notification?.body != null && !payloadMap.containsKey('body')) {
           payloadMap['body'] = message.notification!.body;
         }
-        Future.delayed(const Duration(milliseconds: 600), () {
-          NotificationRouter.handleNotificationClick(payloadMap);
+        Future.delayed(const Duration(milliseconds: 600), () async {
+          await _acknowledgeNotificationOpened(payloadMap);
+          await NotificationRouter.handleNotificationClick(payloadMap);
         });
       }
     });
@@ -239,11 +241,26 @@ class NotificationService {
     if (response.payload != null && response.payload!.isNotEmpty) {
       try {
         final data = jsonDecode(response.payload!) as Map<String, dynamic>;
+        _acknowledgeNotificationOpened(data);
         NotificationRouter.handleNotificationClick(data);
       } catch (e) {
         debugPrint('[NotificationService] Failed to parse local notification payload: $e');
       }
     }
+  }
+
+  /// Broadcast pushes carry a campaign ID, whereas notifications opened from
+  /// the inbox carry an individual notification ID.  The API accepts either
+  /// value and resolves it for the authenticated engineer.
+  Future<void> _acknowledgeNotificationOpened(Map<String, dynamic> data) async {
+    final notificationId = (data['notification_id'] ??
+            data['id'] ??
+            data['campaign_id'] ??
+            '')
+        .toString()
+        .trim();
+    if (notificationId.isEmpty) return;
+    await NotificationCenterService().markAsRead(notificationId);
   }
 
   Future<void> showActiveShiftNotification({String? projectName}) async {

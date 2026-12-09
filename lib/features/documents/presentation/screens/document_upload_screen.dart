@@ -222,10 +222,6 @@ class _DocumentUploadViewState extends State<_DocumentUploadView> {
     final fieldValues =
         await _showDocumentDetailsSheet(context, fieldDefinitions);
     if (fieldValues == null) return;
-    final ndtExpiryDate = definition.type == "ndt"
-        ? _ndtExpiryDateFrom(fieldDefinitions, fieldValues)
-        : null;
-
     if (!context.mounted) return;
     final selected = await _pickFile(context, effectiveDefinition);
     if (selected == null) return;
@@ -258,7 +254,6 @@ class _DocumentUploadViewState extends State<_DocumentUploadView> {
           contentType: selected.contentType,
           sizeBytes: selected.sizeBytes,
           fileExtension: selected.fileExtension,
-          ndtExpiryDate: ndtExpiryDate,
           fieldValues: fieldValues,
           busyKey: busyKey,
         ));
@@ -374,7 +369,9 @@ class _DocumentUploadViewState extends State<_DocumentUploadView> {
                               final date = await showAppDatePicker(
                                 context: context,
                                 initialDate: DateTime.now(),
-                                firstDate: DateTime(1900),
+                                firstDate: field.isExpiry
+                                    ? DateTime.now()
+                                    : DateTime(1900),
                                 lastDate: DateTime(2100),
                               );
                               if (date != null) {
@@ -591,33 +588,6 @@ class _DocumentUploadViewState extends State<_DocumentUploadView> {
     );
   }
 
-  Future<DateTime?> _pickNdtExpiryDate(
-      BuildContext context, DateTime? currentStateNdtDate) async {
-    final today = DateTime.now();
-    final initial =
-        currentStateNdtDate ?? DateTime(today.year + 1, today.month, today.day);
-    final picked = await showAppDatePicker(
-      context: context,
-      initialDate: initial.isBefore(today) ? today : initial,
-      firstDate: DateTime(today.year - 1, 1, 1),
-      lastDate: DateTime(today.year + 20, 12, 31),
-      helpText: "Select NDT Expiry Date",
-    );
-    if (picked == null) return null;
-    return DateTime(picked.year, picked.month, picked.day);
-  }
-
-  DateTime? _ndtExpiryDateFrom(
-    List<DocumentFieldDefinition> fields,
-    Map<String, dynamic> values,
-  ) {
-    final expiryField = fields.where((field) =>
-        field.fieldType == "date" &&
-        (field.isExpiry || field.key.trim().toLowerCase() == "expiry_date"));
-    if (expiryField.isEmpty) return null;
-    return DateTime.tryParse(values[expiryField.first.key]?.toString() ?? "");
-  }
-
   String? _validateCustomDocumentName(String value) {
     final trimmed = value.trim();
     if (trimmed.isEmpty) return "Document name is required";
@@ -655,33 +625,6 @@ class _DocumentUploadViewState extends State<_DocumentUploadView> {
     return definition.allowPdf
         ? const ["pdf", "jpg", "jpeg", "png"]
         : const ["jpg", "jpeg", "png"];
-  }
-
-  String? _ndtReminderText(DateTime? expiry) {
-    if (expiry == null) return null;
-    final today = DateTime.now();
-    final startToday = DateTime(today.year, today.month, today.day);
-    final diffDays = expiry.difference(startToday).inDays;
-    final label = _formatDate(expiry);
-    if (diffDays < 0) {
-      return "Expired on $label";
-    }
-    if (diffDays <= 30) {
-      return "Reminder: expires in $diffDays day${diffDays == 1 ? "" : "s"} on $label";
-    }
-    return "Expiry date: $label";
-  }
-
-  Color? _ndtReminderColor(BuildContext context, DateTime? expiry) {
-    if (expiry == null) return null;
-    final today = DateTime.now();
-    final startToday = DateTime(today.year, today.month, today.day);
-    final diffDays = expiry.difference(startToday).inDays;
-    if (diffDays < 0) return Theme.of(context).colorScheme.error;
-    if (diffDays <= 30) {
-      return Theme.of(context).extension<AppColorsExtension>()!.warning;
-    }
-    return Theme.of(context).colorScheme.onSurfaceVariant;
   }
 
   String _formatDate(DateTime date) => AppFormatters.formatDate(date);
@@ -954,13 +897,11 @@ class _DocumentUploadViewState extends State<_DocumentUploadView> {
                                     requiredColor: _requiredColor(context, definition, doc),
                                     statusLabel: _statusLabel(doc),
                                     statusColor: _statusColor(context, doc),
+                                    expiryLabel: _expiredLabel(doc),
+                                    expiryColor: Theme.of(context).colorScheme.error,
                                     remarks: doc?.adminRemarks,
-                                    helperText: definition.type == "ndt"
-                                        ? _ndtReminderText(state.ndtExpiryDate)
-                                        : null,
-                                    helperColor: definition.type == "ndt"
-                                        ? _ndtReminderColor(context, state.ndtExpiryDate)
-                                        : null,
+                                    helperText: null,
+                                    helperColor: null,
                                     fieldValues: doc?.fieldValues ?? const {},
                                     isUploading: state.busyKeys.contains(busyKey),
                                     isViewing: doc != null &&
@@ -1007,13 +948,11 @@ class _DocumentUploadViewState extends State<_DocumentUploadView> {
                                     requiredColor: _requiredColor(context, definition, doc),
                                     statusLabel: _statusLabel(doc),
                                     statusColor: _statusColor(context, doc),
+                                    expiryLabel: _expiredLabel(doc),
+                                    expiryColor: Theme.of(context).colorScheme.error,
                                     remarks: doc?.adminRemarks,
-                                    helperText: definition.type == "ndt"
-                                        ? _ndtReminderText(state.ndtExpiryDate)
-                                        : null,
-                                    helperColor: definition.type == "ndt"
-                                        ? _ndtReminderColor(context, state.ndtExpiryDate)
-                                        : null,
+                                    helperText: null,
+                                    helperColor: null,
                                     fieldValues: doc?.fieldValues ?? const {},
                                     isUploading: state.busyKeys.contains(busyKey),
                                     isViewing: doc != null &&
@@ -1081,6 +1020,8 @@ class _DocumentUploadViewState extends State<_DocumentUploadView> {
                                       requiredColor: _requiredColor(context, _customDefinition, doc),
                                       statusLabel: _statusLabel(doc),
                                       statusColor: _statusColor(context, doc),
+                                      expiryLabel: _expiredLabel(doc),
+                                      expiryColor: Theme.of(context).colorScheme.error,
                                       remarks: doc.adminRemarks,
                                       helperText: null,
                                       helperColor: null,
@@ -1145,6 +1086,8 @@ class _DocumentUploadViewState extends State<_DocumentUploadView> {
         return "Approved";
       case "REJECTED":
         return "Rejected — upload replacement";
+      case "SUPERSEDED":
+        return "Superseded";
       case "PENDING":
       default:
         return "Awaiting approval";
@@ -1158,10 +1101,34 @@ class _DocumentUploadViewState extends State<_DocumentUploadView> {
         return Theme.of(context).extension<AppColorsExtension>()!.success;
       case "REJECTED":
         return Theme.of(context).colorScheme.error;
+      case "SUPERSEDED":
+        return Theme.of(context).colorScheme.onSurfaceVariant;
       case "PENDING":
       default:
         return Theme.of(context).extension<AppColorsExtension>()!.warning;
     }
+  }
+
+  String? _expiredLabel(EngineerDocument? doc) {
+    if (doc == null) return null;
+    final definition = _configuredDocumentTypes[doc.documentType.trim().toLowerCase()];
+    if (definition == null) return null;
+
+    final expiryFields = definition.fields.where(
+      (field) => field.fieldType == "date" && field.isExpiry,
+    );
+    final today = DateTime.now();
+    final startOfToday = DateTime(today.year, today.month, today.day);
+    for (final field in expiryFields) {
+      final rawValue = doc.fieldValues[field.key]?.toString().trim() ?? "";
+      final expiry = DateTime.tryParse(rawValue);
+      if (expiry == null) continue;
+      final expiryDate = DateTime(expiry.year, expiry.month, expiry.day);
+      if (expiryDate.isBefore(startOfToday)) {
+        return "Expired ${AppFormatters.formatDate(expiryDate)}";
+      }
+    }
+    return null;
   }
 
   Widget _buildComplianceSummaryCard({
@@ -1622,6 +1589,8 @@ class _DocumentUploadViewState extends State<_DocumentUploadView> {
         return 0;
       case "PENDING":
         return 2;
+      case "SUPERSEDED":
+        return 4;
       case "APPROVED":
       default:
         return 3;
@@ -1741,7 +1710,7 @@ class _DocumentDetailsSheetState extends State<_DocumentDetailsSheet> {
     final date = await showAppDatePicker(
       context: context,
       initialDate: DateTime.now(),
-      firstDate: DateTime(1900),
+      firstDate: field.isExpiry ? DateTime.now() : DateTime(1900),
       lastDate: DateTime(2100),
     );
     if (date == null || !mounted) return;
@@ -1973,6 +1942,8 @@ class _DocumentCard extends StatefulWidget {
     required this.requiredColor,
     required this.statusLabel,
     required this.statusColor,
+    this.expiryLabel,
+    this.expiryColor,
     required this.remarks,
     required this.helperText,
     required this.helperColor,
@@ -1993,6 +1964,8 @@ class _DocumentCard extends StatefulWidget {
   final Color requiredColor;
   final String statusLabel;
   final Color statusColor;
+  final String? expiryLabel;
+  final Color? expiryColor;
   final String? remarks;
   final String? helperText;
   final Color? helperColor;
@@ -2025,15 +1998,20 @@ class _DocumentCardState extends State<_DocumentCard> {
     
     final isApproved = widget.statusLabel.toLowerCase() == "approved";
     final isRejected = widget.statusLabel.toLowerCase() == "rejected";
+    final isExpired = (widget.expiryLabel ?? "").trim().isNotEmpty;
     final useCompactActions = widget.onDelete != null;
 
-    final cardBackgroundColor = isApproved
+    final cardBackgroundColor = isExpired
+        ? cs.errorContainer.withValues(alpha: 0.16)
+        : isApproved
         ? const Color(0xFF10B981).withValues(alpha: 0.08)
         : (isRejected
             ? cs.errorContainer.withValues(alpha: 0.15)
             : cs.surface);
 
-    final cardBorderColor = isApproved
+    final cardBorderColor = isExpired
+        ? cs.error.withValues(alpha: 0.5)
+        : isApproved
         ? const Color(0xFF10B981).withValues(alpha: 0.3)
         : (isRejected
             ? cs.error.withValues(alpha: 0.3)
@@ -2072,6 +2050,14 @@ class _DocumentCardState extends State<_DocumentCard> {
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      if (isExpired) ...[
+                        StatusChip(
+                          label: widget.expiryLabel!,
+                          color: widget.expiryColor ?? cs.error,
+                          textColor: Colors.white,
+                        ),
+                        const SizedBox(width: 6),
+                      ],
                       StatusChip(
                           label: widget.statusLabel,
                           color: widget.statusColor,

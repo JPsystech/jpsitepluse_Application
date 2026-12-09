@@ -36,6 +36,23 @@ import 'package:sitepulse_engineer/features/notifications/presentation/bloc/noti
 import 'package:sitepulse_engineer/core/services/notification_service.dart';
 import 'package:sitepulse_engineer/features/onboarding/presentation/screens/complete_profile_screen.dart';
 import 'package:uuid/uuid.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sitepulse_engineer/core/storage/credential_store.dart';
+import 'package:sitepulse_engineer/features/documents/data/services/documents_service.dart';
+import 'package:sitepulse_engineer/shared/models/engineer_document_model.dart';
+import 'package:sitepulse_engineer/features/payouts/presentation/screens/my_payouts_screen.dart';
+
+class _NdtRenewalInfo {
+  const _NdtRenewalInfo({
+    required this.expiryDate,
+    required this.phoneNumber,
+    required this.contactName,
+  });
+
+  final DateTime expiryDate;
+  final String phoneNumber;
+  final String contactName;
+}
 
 class TodayAssignmentScreen extends StatelessWidget {
   const TodayAssignmentScreen({
@@ -90,6 +107,7 @@ class _TodayAssignmentScreenViewState extends State<TodayAssignmentScreenView> {
   String? _lastPunchOutRemarks;
   late Future<Map<String, dynamic>> _payoutEstimate;
   late Future<EngineerTimesheetListResponse> _monthlyAttendance;
+  late Future<_NdtRenewalInfo?> _ndtRenewalInfo;
 
   @override
   void initState() {
@@ -97,6 +115,7 @@ class _TodayAssignmentScreenViewState extends State<TodayAssignmentScreenView> {
     resolveApiBaseUrl();
     _payoutEstimate = _loadPayoutEstimate();
     _monthlyAttendance = _loadMonthlyAttendance();
+    _ndtRenewalInfo = _loadNdtRenewalInfo();
     ShiftActionService.punchOutRequests.addListener(_handlePunchOutAction);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
@@ -123,6 +142,125 @@ class _TodayAssignmentScreenViewState extends State<TodayAssignmentScreenView> {
     );
   }
 
+  Future<_NdtRenewalInfo?> _loadNdtRenewalInfo() async {
+    final credentials = await CredentialStore.getCredentials();
+    if (credentials?['vendorCode']?.trim().toUpperCase() != 'JP-DEFAULT') {
+      return null;
+    }
+
+    final client = await ApiClient.instance.dio;
+    final brandingResponse = await client.get('/api/v1/public/branding/JP-DEFAULT');
+    final branding = brandingResponse.data is Map
+        ? Map<String, dynamic>.from(brandingResponse.data as Map)
+        : const <String, dynamic>{};
+    final phoneNumber = branding['contact_person_phone']?.toString().trim() ?? '';
+    final contactName = branding['contact_person_name']?.toString().trim() ?? '';
+    if (phoneNumber.isEmpty) return null;
+
+    final documentsService = DocumentsService();
+    final results = await Future.wait([
+      documentsService.documentType(token: widget.sessionToken, documentType: 'ndt'),
+      documentsService.listDocuments(token: widget.sessionToken),
+    ]);
+    final definition = results[0] as DocumentTypeDefinition?;
+    final documents = results[1] as List<EngineerDocument>;
+    final expiryFields = definition?.fields.where(
+          (field) => field.fieldType == 'date' && field.isExpiry && field.reminderDays.isNotEmpty,
+        ).toList() ??
+        const <DocumentFieldDefinition>[];
+    final expiryField = expiryFields.isEmpty ? null : expiryFields.first;
+    if (expiryField == null) return null;
+
+    final renewalWindowDays = expiryField.reminderDays.reduce(
+      (largest, value) => value > largest ? value : largest,
+    );
+    final activeNdtDocuments = documents.where((document) {
+      final status = document.verificationStatus.trim().toUpperCase();
+      return document.normalizedType == 'ndt' &&
+          (status == 'APPROVED' || status == 'VERIFIED');
+    }).toList()
+      ..sort((a, b) => b.uploadedAt.compareTo(a.uploadedAt));
+    if (activeNdtDocuments.isEmpty) return null;
+
+    final expiryValue = activeNdtDocuments.first.fieldValues[expiryField.key]?.toString() ?? '';
+    final expiryDate = DateTime.tryParse(expiryValue);
+    if (expiryDate == null) return null;
+    final today = DateTime.now();
+    final startOfToday = DateTime(today.year, today.month, today.day);
+    final normalizedExpiry = DateTime(expiryDate.year, expiryDate.month, expiryDate.day);
+    if (normalizedExpiry.difference(startOfToday).inDays > renewalWindowDays) return null;
+
+    final dismissKey = 'jp_default_ndt_renewal_dismissed_${startOfToday.toIso8601String().substring(0, 10)}';
+    final preferences = await SharedPreferences.getInstance();
+    if (preferences.getBool(dismissKey) == true) return null;
+    return _NdtRenewalInfo(
+      expiryDate: normalizedExpiry,
+      phoneNumber: phoneNumber,
+      contactName: contactName,
+    );
+  }
+
+  Future<void> _dismissNdtRenewalCard() async {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final preferences = await SharedPreferences.getInstance();
+    await preferences.setBool(
+      'jp_default_ndt_renewal_dismissed_${today.toIso8601String().substring(0, 10)}',
+      true,
+    );
+    if (mounted) setState(() => _ndtRenewalInfo = Future.value(null));
+  }
+
+  Future<void> _callForNdtRenewal(String phoneNumber) async {
+    final phoneUri = Uri(scheme: 'tel', path: phoneNumber);
+    if (await canLaunchUrl(phoneUri)) {
+      await launchUrl(phoneUri, mode: LaunchMode.externalApplication);
+      return;
+    }
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not open the phone dialer')),
+      );
+    }
+  }
+
+  Widget _buildNdtRenewalCard(_NdtRenewalInfo info) {
+    final today = DateTime.now();
+    final startOfToday = DateTime(today.year, today.month, today.day);
+    final days = info.expiryDate.difference(startOfToday).inDays;
+    final expiryLabel = days < 0
+        ? 'NDT Certificate expired'
+        : days == 0
+            ? 'NDT Certificate expires today'
+            : 'NDT Certificate expires in $days day${days == 1 ? '' : 's'}';
+    final dateLabel = '${info.expiryDate.day.toString().padLeft(2, '0')}-${info.expiryDate.month.toString().padLeft(2, '0')}-${info.expiryDate.year}';
+    final cs = Theme.of(context).colorScheme;
+    return Card(
+      color: cs.errorContainer.withValues(alpha: 0.7),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 12, 14),
+        child: Row(
+          children: [
+            Icon(Icons.workspace_premium_outlined, color: cs.error, size: 34),
+            const SizedBox(width: 12),
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('Renew NDT Certification', style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800)),
+              const SizedBox(height: 3),
+              Text('$expiryLabel · $dateLabel', style: Theme.of(context).textTheme.bodySmall?.copyWith(color: cs.error, fontWeight: FontWeight.w600)),
+              if (info.contactName.isNotEmpty) ...[
+                const SizedBox(height: 2),
+                Text('Contact: ${info.contactName}', style: Theme.of(context).textTheme.bodySmall),
+              ],
+              const SizedBox(height: 10),
+              FilledButton.icon(onPressed: () => _callForNdtRenewal(info.phoneNumber), icon: const Icon(Icons.call_outlined, size: 18), label: const Text('Call us to renew')),
+            ])),
+            IconButton(onPressed: _dismissNdtRenewalCard, icon: const Icon(Icons.close), tooltip: 'Hide for today'),
+          ],
+        ),
+      ),
+    );
+  }
+
   num _payoutAmount(Map<String, dynamic> payout, String key) =>
       payout[key] as num? ?? 0;
 
@@ -140,6 +278,16 @@ class _TodayAssignmentScreenViewState extends State<TodayAssignmentScreenView> {
     return amount == amount.roundToDouble()
         ? amount.toInt().toString()
         : amount.toStringAsFixed(1);
+  }
+
+  String _payoutMonth(dynamic value) {
+    final date = DateTime.tryParse(value?.toString() ?? '');
+    if (date == null) return 'Current month';
+    const names = [
+      'January', 'February', 'March', 'April', 'May', 'June',
+      'July', 'August', 'September', 'October', 'November', 'December',
+    ];
+    return '${names[date.month - 1]} ${date.year}';
   }
 
   Widget _buildPayoutStatChip({required String label, required Color color}) {
@@ -1235,44 +1383,75 @@ class _TodayAssignmentScreenViewState extends State<TodayAssignmentScreenView> {
         final deductions = _payoutDeductions(payout);
         final paidDays = _payoutDays(payout['attendance_days']);
         final pendingDays = _payoutDays(payout['pending_exception_days']);
-        return Column(
+        return Container(
           key: const ValueKey(2),
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              _payoutMoney(payout['net_payout']),
-              style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                    fontWeight: FontWeight.w900,
-                    color: cs.primary,
-                  ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              'Gross: ${_payoutMoney(payout['gross_payout'])}  •  Deductions: ${_payoutMoney(deductions)}',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: cs.onSurfaceVariant,
-                  ),
-            ),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              children: [
-                _buildPayoutStatChip(label: '$paidDays Paid Days', color: const Color(0xFF047857)),
-                if (pendingDays != '0')
-                  _buildPayoutStatChip(label: '$pendingDays Pending Review', color: const Color(0xFFB45309)),
-              ],
-            ),
-            if (isEstimate) ...[
-              const SizedBox(height: 10),
-              Text(
-                'Estimated amount. Final payout may change after review and adjustments.',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: cs.onSurfaceVariant,
+          width: double.infinity,
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: cs.surface,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: cs.primary.withValues(alpha: 0.14)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(
+                      color: cs.primary.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(12),
                     ),
+                    child: Icon(Icons.account_balance_wallet_rounded, color: cs.primary, size: 20),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(_payoutMonth(payout['wage_month']), style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800)),
+                        Text('Current month', style: Theme.of(context).textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
+                      ],
+                    ),
+                  ),
+                  if (isEstimate)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: cs.primary.withValues(alpha: 0.10),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Text('Estimated', style: TextStyle(color: cs.primary, fontSize: 11, fontWeight: FontWeight.w800)),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Text(
+                _payoutMoney(payout['net_payout']),
+                style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w900, color: cs.primary),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Gross: ${_payoutMoney(payout['gross_payout'])}  •  Deductions: ${_payoutMoney(deductions)}  •  $paidDays Paid Days',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant, height: 1.45),
+              ),
+              if (pendingDays != '0') ...[
+                const SizedBox(height: 10),
+                _buildPayoutStatChip(label: '$pendingDays Pending Review', color: const Color(0xFFB45309)),
+              ],
+              const SizedBox(height: 8),
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton(
+                  onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const MyPayoutsScreen())),
+                  style: TextButton.styleFrom(foregroundColor: cs.primary, padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2), minimumSize: Size.zero, tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                  child: const Row(mainAxisSize: MainAxisSize.min, children: [Text('Payouts'), SizedBox(width: 4), Icon(Icons.arrow_forward_rounded, size: 17)]),
+                ),
               ),
             ],
-          ],
+          ),
         );
       },
     );
@@ -1369,14 +1548,26 @@ class _TodayAssignmentScreenViewState extends State<TodayAssignmentScreenView> {
           ),
         ),
         const SizedBox(width: 12),
-        FilledButton.tonalIcon(
+        TextButton(
           onPressed: () => Navigator.of(context).push(
             MaterialPageRoute(
               builder: (_) => AttendanceScreen(sessionToken: widget.sessionToken),
             ),
           ),
-          icon: const Icon(Icons.calendar_month_rounded, size: 18),
-          label: const Text('Attendance'),
+          style: TextButton.styleFrom(
+            foregroundColor: cs.primary,
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+            minimumSize: Size.zero,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+          child: const Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('Attendance'),
+              SizedBox(width: 4),
+              Icon(Icons.arrow_forward_rounded, size: 17),
+            ],
+          ),
         ),
       ],
     );
@@ -1634,6 +1825,7 @@ class _TodayAssignmentScreenViewState extends State<TodayAssignmentScreenView> {
             context.read<HomeBloc>().add(LoadAssignmentsRequested());
             setState(() {
               _payoutEstimate = _loadPayoutEstimate();
+              _ndtRenewalInfo = _loadNdtRenewalInfo();
             });
           },
           child: BlocBuilder<HomeBloc, HomeState>(
@@ -1689,6 +1881,15 @@ class _TodayAssignmentScreenViewState extends State<TodayAssignmentScreenView> {
                       const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
                   children: [
                     _buildGreeting(),
+                    FutureBuilder<_NdtRenewalInfo?>(
+                      future: _ndtRenewalInfo,
+                      builder: (context, snapshot) => snapshot.data == null
+                          ? const SizedBox.shrink()
+                          : Padding(
+                              padding: const EdgeInsets.only(top: 12),
+                              child: _buildNdtRenewalCard(snapshot.data!),
+                            ),
+                    ),
                     if (!resp.isProfileComplete) ...[
                       const SizedBox(height: 12),
                       _buildIncompleteProfileCard(context),

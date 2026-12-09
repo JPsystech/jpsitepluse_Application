@@ -267,6 +267,7 @@ class DocumentFieldDefinition {
   final List<String> options;
   final String? helpText;
   final bool isExpiry;
+  final List<int> reminderDays;
 
   const DocumentFieldDefinition({
     required this.key,
@@ -276,6 +277,7 @@ class DocumentFieldDefinition {
     required this.options,
     this.helpText,
     this.isExpiry = false,
+    this.reminderDays = const [],
   });
 
   factory DocumentFieldDefinition.fromJson(Map<String, dynamic> json) => DocumentFieldDefinition(
@@ -286,6 +288,7 @@ class DocumentFieldDefinition {
     options: json["options"] is List ? (json["options"] as List).map((value) => value.toString()).toList() : const [],
     helpText: json["help_text"]?.toString(),
     isExpiry: json["is_expiry"] == true,
+    reminderDays: json["reminder_days"] is List ? (json["reminder_days"] as List).map((value) => int.tryParse(value.toString())).whereType<int>().where((value) => value >= 0).toList() : const [],
   );
 }
 
