@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.PowerManager
 import android.provider.MediaStore
+import android.webkit.MimeTypeMap
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -54,17 +55,21 @@ class MainActivity : FlutterActivity() {
                     result.notImplemented()
                     return@setMethodCallHandler
                 }
-                val fileName = call.argument<String>("fileName")
-                val mimeType = call.argument<String>("mimeType") ?: "application/octet-stream"
+                val rawFileName = call.argument<String>("fileName")
+                val rawMimeType = call.argument<String>("mimeType") ?: ""
                 val bytes = call.argument<ByteArray>("bytes")
-                if (fileName.isNullOrBlank() || bytes == null) {
+                if (rawFileName.isNullOrBlank() || bytes == null) {
                     result.error("invalid_arguments", "A file name and file bytes are required.", null)
                     return@setMethodCallHandler
                 }
+                val fileName = rawFileName.trim()
+                val mimeType = resolveDownloadMimeType(fileName, rawMimeType)
                 try {
+                    val savedName: String
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        savedName = uniqueMediaStoreDownloadName(fileName)
                         val values = ContentValues().apply {
-                            put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                            put(MediaStore.Downloads.DISPLAY_NAME, savedName)
                             put(MediaStore.Downloads.MIME_TYPE, mimeType)
                             put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
                             put(MediaStore.Downloads.IS_PENDING, 1)
@@ -86,12 +91,87 @@ class MainActivity : FlutterActivity() {
                         if (!downloads.exists() && !downloads.mkdirs()) {
                             throw IllegalStateException("Unable to access the Downloads folder")
                         }
-                        downloads.resolve(fileName).outputStream().use { it.write(bytes) }
+                        savedName = uniqueLegacyDownloadName(downloads, fileName)
+                        downloads.resolve(savedName).outputStream().use { it.write(bytes) }
                     }
-                    result.success(fileName)
+                    result.success(savedName)
                 } catch (error: Exception) {
                     result.error("save_failed", error.message ?: "Unable to save the file", null)
                 }
             }
+    }
+
+    private fun resolveDownloadMimeType(fileName: String, rawMimeType: String): String {
+        val ext = fileName.substringAfterLast('.', "").lowercase()
+        val fromExt = when (ext) {
+            "pdf" -> "application/pdf"
+            "jpg", "jpeg" -> "image/jpeg"
+            "png" -> "image/png"
+            "webp" -> "image/webp"
+            "gif" -> "image/gif"
+            "bmp" -> "image/bmp"
+            "doc" -> "application/msword"
+            "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            else -> if (ext.isNotEmpty()) MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) else null
+        }
+        if (!fromExt.isNullOrBlank()) return fromExt
+        val cleaned = rawMimeType.trim().lowercase().substringBefore(';').trim()
+        return if (cleaned.isNotBlank()) cleaned else "application/octet-stream"
+    }
+
+    private fun splitStemAndExt(fileName: String): Pair<String, String> {
+        val dot = fileName.lastIndexOf('.')
+        return if (dot > 0 && dot < fileName.length - 1) {
+            fileName.substring(0, dot) to fileName.substring(dot)
+        } else {
+            fileName to ""
+        }
+    }
+
+    private fun uniqueMediaStoreDownloadName(fileName: String): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return fileName
+        val (stem, ext) = splitStemAndExt(fileName)
+        val existing = HashSet<String>()
+        val projection = arrayOf(MediaStore.Downloads.DISPLAY_NAME)
+        val selection = "${MediaStore.Downloads.DISPLAY_NAME} LIKE ?"
+        val selectionArgs = arrayOf("$stem%$ext")
+        try {
+            contentResolver.query(
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                projection,
+                selection,
+                selectionArgs,
+                null,
+            )?.use { cursor ->
+                val nameCol = cursor.getColumnIndex(MediaStore.Downloads.DISPLAY_NAME)
+                while (cursor.moveToNext()) {
+                    if (nameCol >= 0) {
+                        cursor.getString(nameCol)?.let { existing.add(it.lowercase()) }
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            // Fall through and let MediaStore handle naming if query is restricted
+        }
+        if (!existing.contains(fileName.lowercase())) return fileName
+        var counter = 1
+        while (counter < 1000) {
+            val candidate = "$stem ($counter)$ext"
+            if (!existing.contains(candidate.lowercase())) return candidate
+            counter++
+        }
+        return "${stem}_${System.currentTimeMillis()}$ext"
+    }
+
+    private fun uniqueLegacyDownloadName(dir: java.io.File, fileName: String): String {
+        if (!dir.resolve(fileName).exists()) return fileName
+        val (stem, ext) = splitStemAndExt(fileName)
+        var counter = 1
+        while (counter < 1000) {
+            val candidate = "$stem ($counter)$ext"
+            if (!dir.resolve(candidate).exists()) return candidate
+            counter++
+        }
+        return "${stem}_${System.currentTimeMillis()}$ext"
     }
 }

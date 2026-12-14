@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:equatable/equatable.dart';
@@ -28,6 +27,8 @@ class DocumentsBloc extends Bloc<DocumentsEvent, DocumentsState> {
     on<UploadDocumentRequested>(_onUploadDocumentRequested);
     on<ViewDocumentRequested>(_onViewDocumentRequested);
     on<DownloadDocumentToPhoneRequested>(_onDownloadDocumentToPhoneRequested);
+    on<BulkDownloadDocumentsRequested>(_onBulkDownloadDocumentsRequested);
+    on<BulkShareDocumentsRequested>(_onBulkShareDocumentsRequested);
     on<DeleteDocumentRequested>(_onDeleteDocumentRequested);
   }
 
@@ -318,6 +319,88 @@ class DocumentsBloc extends Bloc<DocumentsEvent, DocumentsState> {
     }
   }
 
+  Future<({Uint8List bytes, String fileName, String mimeType})>
+      _resolveDocumentFile(EngineerDocument document) async {
+    final url = document.fileUrl.trim();
+    if (url.isEmpty) {
+      throw "File URL is not available.";
+    }
+
+    var safeName = document.downloadFileName;
+    final tempDir = await getTemporaryDirectory();
+    final cachedFile =
+        File("${tempDir.path}${Platform.pathSeparator}$safeName");
+    late final Uint8List bytes;
+
+    if (File(url).existsSync()) {
+      bytes = await File(url).readAsBytes();
+    } else if (await cachedFile.exists()) {
+      bytes = await cachedFile.readAsBytes();
+    } else {
+      final dio = await ApiClient.instance.dio;
+      String absoluteUrl = url;
+      if (!url.startsWith('http')) {
+        final baseUrl = dio.options.baseUrl;
+        absoluteUrl = "$baseUrl$url";
+      }
+
+      final response = await dio.get(
+        absoluteUrl,
+        options: Options(responseType: ResponseType.bytes),
+      );
+      if (response.statusCode != null &&
+          (response.statusCode! < 200 || response.statusCode! >= 300)) {
+        throw "Failed to download file";
+      }
+      bytes = Uint8List.fromList(List<int>.from(response.data as List<int>));
+      // Cache for subsequent quick view/share/download
+      try {
+        await cachedFile.writeAsBytes(bytes, flush: true);
+      } catch (_) {}
+    }
+
+    final detectedExtension = _extensionFromBytes(bytes);
+    if (detectedExtension.isNotEmpty) {
+      final lowerName = safeName.toLowerCase();
+      final isJpgMatch = detectedExtension == '.jpg' &&
+          (lowerName.endsWith('.jpg') || lowerName.endsWith('.jpeg'));
+      final alreadyMatches =
+          isJpgMatch || lowerName.endsWith(detectedExtension);
+      if (!alreadyMatches) {
+        final dotIdx = safeName.lastIndexOf('.');
+        final stem = dotIdx > 0 ? safeName.substring(0, dotIdx) : safeName;
+        safeName = '$stem$detectedExtension';
+      }
+    }
+
+    final inferredMime = _mimeTypeForFileName(safeName);
+    final rawMime =
+        document.contentType.trim().toLowerCase().split(';').first.trim();
+    final mimeType = inferredMime != 'application/octet-stream'
+        ? inferredMime
+        : (rawMime.isNotEmpty ? rawMime : 'application/octet-stream');
+
+    return (bytes: bytes, fileName: safeName, mimeType: mimeType);
+  }
+
+  String _deduplicateFileName(String fileName, Set<String> usedLowerNames) {
+    var candidate = fileName;
+    if (usedLowerNames.add(candidate.toLowerCase())) {
+      return candidate;
+    }
+    final dotIdx = fileName.lastIndexOf('.');
+    final stem = dotIdx > 0 ? fileName.substring(0, dotIdx) : fileName;
+    final ext = dotIdx > 0 ? fileName.substring(dotIdx) : '';
+    var counter = 2;
+    while (true) {
+      candidate = '${stem}_$counter$ext';
+      if (usedLowerNames.add(candidate.toLowerCase())) {
+        return candidate;
+      }
+      counter++;
+    }
+  }
+
   Future<void> _onDownloadDocumentToPhoneRequested(
       DownloadDocumentToPhoneRequested event, Emitter<DocumentsState> emit) async {
     if (state.busyKeys.contains(event.busyKey)) return;
@@ -326,60 +409,23 @@ class DocumentsBloc extends Bloc<DocumentsEvent, DocumentsState> {
     emit(state.copyWith(busyKeys: newBusyKeys, clearOneOffs: true));
 
     try {
-      final url = event.document.fileUrl.trim();
-      if (url.isEmpty) {
-        throw "File URL is not available.";
-      }
+      final resolved = await _resolveDocumentFile(event.document);
+      var savedName = resolved.fileName;
 
-      var safeName = event.document.downloadFileName;
-
-      // Check if file is in local cache or offline queue first
-      final tempDir = await getTemporaryDirectory();
-      final cachedFile = File("${tempDir.path}${Platform.pathSeparator}$safeName");
-      late final Uint8List bytes;
-
-      if (File(url).existsSync()) {
-        bytes = await File(url).readAsBytes();
-      } else if (await cachedFile.exists()) {
-        bytes = await cachedFile.readAsBytes();
-      } else {
-        final dio = await ApiClient.instance.dio;
-        String absoluteUrl = url;
-        if (!url.startsWith('http')) {
-          final baseUrl = dio.options.baseUrl;
-          absoluteUrl = "$baseUrl$url";
-        }
-
-        final response = await dio.get(
-          absoluteUrl,
-          options: Options(responseType: ResponseType.bytes),
-        );
-        if (response.statusCode != null && (response.statusCode! < 200 || response.statusCode! >= 300)) {
-          throw "Failed to download file";
-        }
-        bytes = Uint8List.fromList(List<int>.from(response.data as List<int>));
-      }
-
-      if (safeName.toLowerCase().endsWith('.bin')) {
-        final detectedExtension = _extensionFromBytes(bytes);
-        if (detectedExtension.isNotEmpty) {
-          safeName = '${safeName.substring(0, safeName.length - 4)}$detectedExtension';
-        }
-      }
-
-      final mimeType = event.document.contentType.trim().isEmpty
-          ? _mimeTypeForFileName(safeName)
-          : event.document.contentType.trim().toLowerCase().split(';').first.trim();
       if (Platform.isAndroid || Platform.isIOS) {
-        await _downloadsChannel.invokeMethod<String>('saveFileToDownloads', {
-          'fileName': safeName,
-          'mimeType': mimeType,
-          'bytes': bytes,
+        final returnedName =
+            await _downloadsChannel.invokeMethod<String>('saveFileToDownloads', {
+          'fileName': resolved.fileName,
+          'mimeType': resolved.mimeType,
+          'bytes': resolved.bytes,
         });
+        if (returnedName != null && returnedName.trim().isNotEmpty) {
+          savedName = returnedName.trim();
+        }
       } else {
         final targetDir = await getApplicationDocumentsDirectory();
-        await File("${targetDir.path}${Platform.pathSeparator}$safeName")
-            .writeAsBytes(bytes, flush: true);
+        await File("${targetDir.path}${Platform.pathSeparator}$savedName")
+            .writeAsBytes(resolved.bytes, flush: true);
       }
 
       final updatedBusyKeys = Set<String>.from(state.busyKeys)..remove(event.busyKey);
@@ -387,8 +433,8 @@ class DocumentsBloc extends Bloc<DocumentsEvent, DocumentsState> {
       emit(state.copyWith(
         busyKeys: updatedBusyKeys,
         snackbarMessage: Platform.isIOS
-            ? "Choose a location in Files to save: $safeName"
-            : "Saved to Downloads: $safeName",
+            ? "Choose a location in Files to save: $savedName"
+            : "Saved to Downloads: $savedName",
         isErrorSnackbar: false,
         clearOneOffs: false,
       ));
@@ -405,6 +451,172 @@ class DocumentsBloc extends Bloc<DocumentsEvent, DocumentsState> {
         clearOneOffs: false,
       ));
     }
+  }
+
+  Future<void> _onBulkDownloadDocumentsRequested(
+    BulkDownloadDocumentsRequested event,
+    Emitter<DocumentsState> emit,
+  ) async {
+    if (state.isBulkProcessing) return;
+    final docs = event.documents
+        .where((d) => d.fileUrl.trim().isNotEmpty)
+        .toList(growable: false);
+    if (docs.isEmpty) {
+      emit(state.copyWith(
+        snackbarMessage: "Please select at least one uploaded document.",
+        isErrorSnackbar: true,
+        clearOneOffs: false,
+      ));
+      return;
+    }
+
+    emit(state.copyWith(
+      isBulkProcessing: true,
+      bulkProgressMessage: "Downloading 1 of ${docs.length}...",
+      clearOneOffs: true,
+    ));
+
+    final usedNames = <String>{};
+    var savedCount = 0;
+    var failedCount = 0;
+    String? lastError;
+
+    for (var i = 0; i < docs.length; i++) {
+      emit(state.copyWith(
+        isBulkProcessing: true,
+        bulkProgressMessage: "Downloading ${i + 1} of ${docs.length}...",
+        clearOneOffs: true,
+      ));
+      try {
+        final resolved = await _resolveDocumentFile(docs[i]);
+        final uniqueName = _deduplicateFileName(resolved.fileName, usedNames);
+
+        if (Platform.isAndroid || Platform.isIOS) {
+          await _downloadsChannel.invokeMethod<String>('saveFileToDownloads', {
+            'fileName': uniqueName,
+            'mimeType': resolved.mimeType,
+            'bytes': resolved.bytes,
+          });
+        } else {
+          final targetDir = await getApplicationDocumentsDirectory();
+          await File("${targetDir.path}${Platform.pathSeparator}$uniqueName")
+              .writeAsBytes(resolved.bytes, flush: true);
+        }
+        savedCount++;
+      } catch (e) {
+        failedCount++;
+        lastError = _friendlyUploadError(ErrorHandler.handle(e).userMessage);
+      }
+    }
+
+    if (savedCount == 0) {
+      emit(state.copyWith(
+        isBulkProcessing: false,
+        clearBulkProgress: true,
+        snackbarMessage:
+            "Failed to download documents. ${lastError ?? 'Please try again.'}",
+        isErrorSnackbar: true,
+        clearOneOffs: false,
+      ));
+      return;
+    }
+
+    final docWord = savedCount == 1 ? "document" : "documents";
+    final successMsg = failedCount == 0
+        ? (Platform.isIOS
+            ? "Saved $savedCount $docWord"
+            : "Saved $savedCount $docWord to Downloads")
+        : "Saved $savedCount of ${docs.length} documents ($failedCount failed)";
+
+    emit(state.copyWith(
+      isBulkProcessing: false,
+      clearBulkProgress: true,
+      clearSelection: true,
+      snackbarMessage: successMsg,
+      isErrorSnackbar: false,
+      clearOneOffs: false,
+    ));
+  }
+
+  Future<void> _onBulkShareDocumentsRequested(
+    BulkShareDocumentsRequested event,
+    Emitter<DocumentsState> emit,
+  ) async {
+    if (state.isBulkProcessing) return;
+    final docs = event.documents
+        .where((d) => d.fileUrl.trim().isNotEmpty)
+        .toList(growable: false);
+    if (docs.isEmpty) {
+      emit(state.copyWith(
+        snackbarMessage: "Please select at least one uploaded document.",
+        isErrorSnackbar: true,
+        clearOneOffs: false,
+      ));
+      return;
+    }
+
+    emit(state.copyWith(
+      isBulkProcessing: true,
+      bulkProgressMessage: "Preparing 1 of ${docs.length} to share...",
+      clearOneOffs: true,
+    ));
+
+    final tempDir = await getTemporaryDirectory();
+    final shareDir = Directory(
+      "${tempDir.path}${Platform.pathSeparator}sitepulse_share",
+    );
+    if (!await shareDir.exists()) {
+      await shareDir.create(recursive: true);
+    }
+
+    final usedNames = <String>{};
+    final readyPaths = <String>[];
+    var failedCount = 0;
+    String? lastError;
+
+    for (var i = 0; i < docs.length; i++) {
+      emit(state.copyWith(
+        isBulkProcessing: true,
+        bulkProgressMessage: "Preparing ${i + 1} of ${docs.length} to share...",
+        clearOneOffs: true,
+      ));
+      try {
+        final resolved = await _resolveDocumentFile(docs[i]);
+        final uniqueName = _deduplicateFileName(resolved.fileName, usedNames);
+        final shareFile = File(
+          "${shareDir.path}${Platform.pathSeparator}$uniqueName",
+        );
+        await shareFile.writeAsBytes(resolved.bytes, flush: true);
+        readyPaths.add(shareFile.path);
+      } catch (e) {
+        failedCount++;
+        lastError = _friendlyUploadError(ErrorHandler.handle(e).userMessage);
+      }
+    }
+
+    if (readyPaths.isEmpty) {
+      emit(state.copyWith(
+        isBulkProcessing: false,
+        clearBulkProgress: true,
+        snackbarMessage:
+            "Failed to prepare documents for sharing. ${lastError ?? 'Please try again.'}",
+        isErrorSnackbar: true,
+        clearOneOffs: false,
+      ));
+      return;
+    }
+
+    emit(state.copyWith(
+      isBulkProcessing: false,
+      clearBulkProgress: true,
+      shareFilePaths: readyPaths,
+      clearSelection: true,
+      snackbarMessage: failedCount > 0
+          ? "Sharing ${readyPaths.length} of ${docs.length} documents ($failedCount could not be loaded)"
+          : null,
+      isErrorSnackbar: false,
+      clearOneOffs: false,
+    ));
   }
 
   String _mimeTypeForFileName(String fileName) {
@@ -424,7 +636,9 @@ class DocumentsBloc extends Bloc<DocumentsEvent, DocumentsState> {
     if (bytes.length >= 3 && bytes[0] == 0xff && bytes[1] == 0xd8 && bytes[2] == 0xff) return '.jpg';
     if (bytes.length >= 6 &&
         (String.fromCharCodes(bytes.take(6)) == 'GIF89a' ||
-            String.fromCharCodes(bytes.take(6)) == 'GIF87a')) return '.gif';
+            String.fromCharCodes(bytes.take(6)) == 'GIF87a')) {
+      return '.gif';
+    }
     if (bytes.length >= 12 && String.fromCharCodes(bytes.take(4)) == 'RIFF' && String.fromCharCodes(bytes.sublist(8, 12)) == 'WEBP') return '.webp';
     return '';
   }

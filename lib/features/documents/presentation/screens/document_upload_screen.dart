@@ -1,11 +1,12 @@
 import "dart:io";
-import "dart:typed_data";
 
 import "package:file_picker/file_picker.dart";
 import "package:flutter/material.dart";
+import "package:flutter/services.dart";
 import "package:flutter_bloc/flutter_bloc.dart";
 import "package:image_picker/image_picker.dart";
 import "package:open_filex/open_filex.dart";
+import "package:share_plus/share_plus.dart";
 
 import "package:sitepulse_engineer/core/storage/session_store.dart";
 import "package:sitepulse_engineer/core/utils/formatters.dart";
@@ -64,27 +65,107 @@ class _DocumentUploadViewState extends State<_DocumentUploadView> {
   _DocFilter _selectedFilter = _DocFilter.all;
   Set<String>? _requiredDocumentTypes;
   Map<String, DocumentTypeDefinition> _configuredDocumentTypes = const {};
+  bool _isSelectionMode = false;
+  final Set<String> _selectedDocKeys = <String>{};
 
   String get _token => (SessionStore.current?.token ?? "").trim();
+
+  String _docSelectionKey(EngineerDocument doc) {
+    final id = doc.id.trim();
+    if (id.isNotEmpty && id != "-1") return "id::$id";
+    return "local::${doc.documentType}::${doc.documentName}::${doc.fileUrl}";
+  }
+
+  void _enterSelectionMode([EngineerDocument? initialDoc]) {
+    HapticFeedback.mediumImpact();
+    setState(() {
+      _isSelectionMode = true;
+      if (initialDoc != null && initialDoc.fileUrl.trim().isNotEmpty) {
+        _selectedDocKeys.add(_docSelectionKey(initialDoc));
+      }
+    });
+  }
+
+  void _exitSelectionMode() {
+    if (!_isSelectionMode && _selectedDocKeys.isEmpty) return;
+    setState(() {
+      _isSelectionMode = false;
+      _selectedDocKeys.clear();
+    });
+  }
+
+  void _toggleDocSelection(EngineerDocument doc) {
+    if (doc.fileUrl.trim().isEmpty) return;
+    final key = _docSelectionKey(doc);
+    setState(() {
+      if (_selectedDocKeys.contains(key)) {
+        _selectedDocKeys.remove(key);
+      } else {
+        _selectedDocKeys.add(key);
+      }
+    });
+  }
+
+  void _toggleSelectAllVisible(List<EngineerDocument> visibleDocs) {
+    final visibleKeys = visibleDocs.map(_docSelectionKey).toSet();
+    final allSelected =
+        visibleKeys.isNotEmpty && visibleKeys.every(_selectedDocKeys.contains);
+    setState(() {
+      if (allSelected) {
+        _selectedDocKeys.removeAll(visibleKeys);
+      } else {
+        _selectedDocKeys.addAll(visibleKeys);
+      }
+    });
+  }
+
+  Future<void> _sharePreparedFiles(
+      BuildContext context, List<String> paths) async {
+    try {
+      final box = context.findRenderObject() as RenderBox?;
+      final origin =
+          box != null ? box.localToGlobal(Offset.zero) & box.size : null;
+      final xFiles = paths.map((p) => XFile(p)).toList(growable: false);
+      final subject = xFiles.length == 1
+          ? "SitePulse Document"
+          : "SitePulse Documents (${xFiles.length})";
+      await Share.shareXFiles(
+        xFiles,
+        subject: subject,
+        sharePositionOrigin: origin,
+      );
+    } catch (e) {
+      if (!context.mounted) return;
+      final appError = ErrorHandler.handle(e);
+      _showSnackBar(
+        context,
+        "Unable to open share sheet. ${appError.userMessage}",
+        isError: true,
+      );
+    }
+  }
 
   @override
   void initState() {
     super.initState();
     _requiredDocumentTypes = RequiredDocumentsStore.requiredTypes.value;
-    RequiredDocumentsStore.requiredTypes.addListener(_onRequiredDocumentsChanged);
+    RequiredDocumentsStore.requiredTypes
+        .addListener(_onRequiredDocumentsChanged);
     RequiredDocumentsStore.refresh(token: _token);
     _loadConfiguredDocumentTypes();
   }
 
   @override
   void dispose() {
-    RequiredDocumentsStore.requiredTypes.removeListener(_onRequiredDocumentsChanged);
+    RequiredDocumentsStore.requiredTypes
+        .removeListener(_onRequiredDocumentsChanged);
     super.dispose();
   }
 
   void _onRequiredDocumentsChanged() {
     if (mounted) {
-      setState(() => _requiredDocumentTypes = RequiredDocumentsStore.requiredTypes.value);
+      setState(() =>
+          _requiredDocumentTypes = RequiredDocumentsStore.requiredTypes.value);
     }
   }
 
@@ -209,7 +290,8 @@ class _DocumentUploadViewState extends State<_DocumentUploadView> {
       documentType: definition.type,
     );
     if (!context.mounted) return;
-    final fieldDefinitions = configuredType?.fields ?? const <DocumentFieldDefinition>[];
+    final fieldDefinitions =
+        configuredType?.fields ?? const <DocumentFieldDefinition>[];
     final effectiveDefinition = configuredType == null
         ? definition
         : definition.copyWith(
@@ -265,185 +347,6 @@ class _DocumentUploadViewState extends State<_DocumentUploadView> {
         ));
   }
 
-  Future<Map<String, dynamic>?> _collectDocumentFieldValues(
-    BuildContext context,
-    List<DocumentFieldDefinition> fields,
-  ) async {
-    if (fields.isEmpty) return {};
-    final controllers = {
-      for (final field in fields.where(
-        (field) => field.fieldType != "checkbox" && field.fieldType != "select",
-      ))
-        field.key: TextEditingController(),
-    };
-    final values = <String, dynamic>{
-      for (final field in fields.where((field) => field.fieldType == "checkbox"))
-        field.key: false,
-    };
-
-    final result = await showModalBottomSheet<Map<String, dynamic>>(
-      context: context,
-      useRootNavigator: true,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (sheetContext) => SafeArea(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.82,
-          ),
-          child: StatefulBuilder(
-            builder: (context, setSheetState) => Padding(
-          padding: EdgeInsets.only(
-            left: 24,
-            right: 24,
-            top: 12,
-            bottom: MediaQuery.viewInsetsOf(context).bottom + 24,
-          ),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Center(
-                  child: Container(
-                    width: 42,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: Theme.of(context).colorScheme.outlineVariant,
-                      borderRadius: BorderRadius.circular(99),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 24),
-                Text(
-                  "Document details",
-                  style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                        fontWeight: FontWeight.bold,
-                      ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  "Complete the required information before choosing your document.",
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      ),
-                ),
-                const SizedBox(height: 16),
-                ...fields.map((field) {
-                  final label = field.required ? "${field.label} *" : field.label;
-                  if (field.fieldType == "select") {
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: AppDropdownField<String>(
-                        value: values[field.key] as String?,
-                        label: label,
-                        helperText: field.helpText,
-                        items: field.options
-                            .map((option) => DropdownMenuItem(
-                                  value: option,
-                                  child: Text(option),
-                                ))
-                            .toList(),
-                        onChanged: (value) =>
-                            setSheetState(() => values[field.key] = value),
-                      ),
-                    );
-                  }
-                  if (field.fieldType == "checkbox") {
-                    return CheckboxListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: Text(label),
-                      subtitle: field.helpText == null ? null : Text(field.helpText!),
-                      value: values[field.key] == true,
-                      onChanged: (value) => setSheetState(
-                        () => values[field.key] = value == true,
-                      ),
-                    );
-                  }
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: AppTextFormField(
-                      controller: controllers[field.key],
-                      label: label,
-                      helperText: field.helpText,
-                      keyboardType: field.fieldType == "number"
-                          ? TextInputType.number
-                          : TextInputType.text,
-                      readOnly: field.fieldType == "date",
-                      onTap: field.fieldType == "date"
-                          ? () async {
-                              final date = await showAppDatePicker(
-                                context: context,
-                                initialDate: DateTime.now(),
-                                firstDate: field.isExpiry
-                                    ? DateTime.now()
-                                    : DateTime(1900),
-                                lastDate: DateTime(2100),
-                              );
-                              if (date != null) {
-                                setSheetState(() {
-                                  controllers[field.key]!.text =
-                                      "${date.year.toString().padLeft(4, '0')}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}";
-                                });
-                              }
-                            }
-                          : null,
-                      maxLines: field.fieldType == "textarea" ? 3 : 1,
-                    ),
-                  );
-                }),
-                const SizedBox(height: 8),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    TextButton(
-                      onPressed: () =>
-                          Navigator.of(sheetContext, rootNavigator: true).pop(),
-                      child: const Text("Cancel"),
-                    ),
-                    const SizedBox(width: 12),
-                    FilledButton(
-                      onPressed: () {
-                        for (final field in fields) {
-                          if (field.fieldType != "checkbox" &&
-                              field.fieldType != "select") {
-                            values[field.key] =
-                                controllers[field.key]!.text.trim();
-                          }
-                          final value = values[field.key];
-                          final missing = value == null ||
-                              value == "" ||
-                              (field.fieldType == "checkbox" && value != true);
-                          if (field.required && missing) {
-                            _showSnackBar(
-                              sheetContext,
-                              "${field.label} is required",
-                              isError: true,
-                            );
-                            return;
-                          }
-                        }
-                        Navigator.of(sheetContext, rootNavigator: true)
-                            .pop(values);
-                      },
-                      child: const Text("Continue"),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-            ),
-          ),
-        ),
-      ),
-    );
-    for (final controller in controllers.values) {
-      controller.dispose();
-    }
-    return result;
-  }
-
   Future<Map<String, dynamic>?> _showDocumentDetailsSheet(
     BuildContext context,
     List<DocumentFieldDefinition> fields,
@@ -467,24 +370,27 @@ class _DocumentUploadViewState extends State<_DocumentUploadView> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (definition.uploadSources.contains("camera")) ListTile(
-                leading: const Icon(Icons.camera_alt_outlined),
-                title: const Text("Camera"),
-                onTap: () =>
-                    Navigator.of(context).pop(_DocumentPickSource.camera),
-              ),
-              if (definition.uploadSources.contains("gallery")) ListTile(
-                leading: const Icon(Icons.photo_library_outlined),
-                title: const Text("Gallery"),
-                onTap: () =>
-                    Navigator.of(context).pop(_DocumentPickSource.gallery),
-              ),
-              if (definition.uploadSources.contains("files")) ListTile(
-                leading: const Icon(Icons.attach_file_rounded),
-                title: const Text("Files"),
-                onTap: () =>
-                    Navigator.of(context).pop(_DocumentPickSource.files),
-              ),
+              if (definition.uploadSources.contains("camera"))
+                ListTile(
+                  leading: const Icon(Icons.camera_alt_outlined),
+                  title: const Text("Camera"),
+                  onTap: () =>
+                      Navigator.of(context).pop(_DocumentPickSource.camera),
+                ),
+              if (definition.uploadSources.contains("gallery"))
+                ListTile(
+                  leading: const Icon(Icons.photo_library_outlined),
+                  title: const Text("Gallery"),
+                  onTap: () =>
+                      Navigator.of(context).pop(_DocumentPickSource.gallery),
+                ),
+              if (definition.uploadSources.contains("files"))
+                ListTile(
+                  leading: const Icon(Icons.attach_file_rounded),
+                  title: const Text("Files"),
+                  onTap: () =>
+                      Navigator.of(context).pop(_DocumentPickSource.files),
+                ),
             ],
           ),
         ),
@@ -633,8 +539,6 @@ class _DocumentUploadViewState extends State<_DocumentUploadView> {
         : const ["jpg", "jpeg", "png"];
   }
 
-  String _formatDate(DateTime date) => AppFormatters.formatDate(date);
-
   Future<void> _viewDocument(BuildContext context, EngineerDocument document,
       DocumentsState state) async {
     final busyKey = "view::${document.id}";
@@ -651,8 +555,8 @@ class _DocumentUploadViewState extends State<_DocumentUploadView> {
         .add(ViewDocumentRequested(document: document, busyKey: busyKey));
   }
 
-  Future<void> _downloadDocument(BuildContext context, EngineerDocument document,
-      DocumentsState state) async {
+  Future<void> _downloadDocument(BuildContext context,
+      EngineerDocument document, DocumentsState state) async {
     final busyKey = "download::${document.id}";
     if (state.busyKeys.contains(busyKey)) return;
 
@@ -673,11 +577,19 @@ class _DocumentUploadViewState extends State<_DocumentUploadView> {
     return BlocConsumer<DocumentsBloc, DocumentsState>(
       listenWhen: (previous, current) =>
           current.snackbarMessage != previous.snackbarMessage ||
-          current.downloadedFilePath != previous.downloadedFilePath,
+          current.downloadedFilePath != previous.downloadedFilePath ||
+          current.shareFilePaths != previous.shareFilePaths ||
+          current.clearSelection != previous.clearSelection,
       listener: (context, state) {
+        if (state.clearSelection && _isSelectionMode) {
+          _exitSelectionMode();
+        }
         if (state.snackbarMessage != null) {
           _showSnackBar(context, state.snackbarMessage!,
               isError: state.isErrorSnackbar);
+        }
+        if (state.shareFilePaths != null && state.shareFilePaths!.isNotEmpty) {
+          _sharePreparedFiles(context, state.shareFilePaths!);
         }
         if (state.downloadedFilePath != null) {
           if (state.isImageDownloaded) {
@@ -708,8 +620,10 @@ class _DocumentUploadViewState extends State<_DocumentUploadView> {
         customDocuments.sort((a, b) => b.uploadedAt.compareTo(a.uploadedAt));
 
         final definitions = _configuredDefinitions();
-        final requiredDefinitions = definitions.where((d) => d.isRequired).toList();
-        final optionalDefinitions = definitions.where((d) => !d.isRequired).toList();
+        final requiredDefinitions =
+            definitions.where((d) => d.isRequired).toList();
+        final optionalDefinitions =
+            definitions.where((d) => !d.isRequired).toList();
 
         final totalRequired = requiredDefinitions.length;
         int validUploadedRequired = 0;
@@ -754,21 +668,21 @@ class _DocumentUploadViewState extends State<_DocumentUploadView> {
           }
         }
 
-        final progress = totalRequired > 0 ? (validUploadedRequired / totalRequired).clamp(0.0, 1.0) : 0.0;
+        final progress = totalRequired > 0
+            ? (validUploadedRequired / totalRequired).clamp(0.0, 1.0)
+            : 0.0;
 
         final visibleRequired = requiredDefinitions
             .where((d) => _matchesFilter(_selectedFilter, latestByType[d.type]))
             .toList()
           ..sort((a, b) => _documentPriority(latestByType[a.type])
               .compareTo(_documentPriority(latestByType[b.type])));
-        final visibleOptional = optionalDefinitions
-                .where((d) {
-                  final doc = latestByType[d.type];
-                  return _selectedFilter == _DocFilter.actionNeeded
-                      ? doc != null && _matchesFilter(_selectedFilter, doc)
-                      : _matchesFilter(_selectedFilter, doc);
-                })
-                .toList()
+        final visibleOptional = optionalDefinitions.where((d) {
+          final doc = latestByType[d.type];
+          return _selectedFilter == _DocFilter.actionNeeded
+              ? doc != null && _matchesFilter(_selectedFilter, doc)
+              : _matchesFilter(_selectedFilter, doc);
+        }).toList()
           ..sort((a, b) => _documentPriority(latestByType[a.type])
               .compareTo(_documentPriority(latestByType[b.type])));
         final visibleCustom = customDocuments
@@ -781,294 +695,645 @@ class _DocumentUploadViewState extends State<_DocumentUploadView> {
             visibleOptional.isNotEmpty ||
             visibleCustom.isNotEmpty;
 
-        return Scaffold(
-          backgroundColor: cs.surface,
-          body: SafeArea(
-            child: RefreshIndicator(
-              onRefresh: () async {
-                // Required-document rules are managed by Admin and may have
-                // changed since this screen was opened. Refresh them together
-                // with the engineer's uploaded-document list.
-                final requirementsRefresh =
-                    RequiredDocumentsStore.refresh(token: _token);
-                context.read<DocumentsBloc>().add(
-                    LoadDocumentsRequested(
-                        sessionToken: _token, showLoader: true));
-                await requirementsRefresh;
-                await Future.delayed(const Duration(milliseconds: 600));
-              },
-              child: CustomScrollView(
-                slivers: [
-                SliverAppBar(
-                  pinned: true,
-                  backgroundColor: cs.surface,
-                  scrolledUnderElevation: 1,
-                  title: Row(
-                    children: [
-                      Icon(Icons.folder_shared_rounded, color: cs.primary),
-                      const SizedBox(width: 12),
-                      Text(
-                        "My Documents",
-                        style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                              fontWeight: FontWeight.bold,
-                            ),
-                      ),
-                    ],
-                  ),
-                  actions: const [],
-                ),
-                if (isLoading)
-                  const SliverFillRemaining(
-                    child: Center(child: CircularProgressIndicator()),
-                  )
-                else
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          _buildComplianceSummaryCard(
-                            context: context,
-                            streamName: department,
-                            totalRequired: totalRequired,
-                            uploadedRequired: validUploadedRequired,
-                            progress: progress,
-                            requiredDefinitions: requiredDefinitions,
-                            latestByType: latestByType,
-                          ),
-                          if (rejectedCount > 0) ...[
-                            const SizedBox(height: 12),
-                            _buildRejectionAlertBanner(context, rejectedCount),
-                          ],
-                          const SizedBox(height: 4),
-                          _UploadRulesButton(
-                            loadError: state.status == DocumentsStatus.error
-                                ? state.errorMessage
-                                : null,
-                          ),
-                          const SizedBox(height: 12),
-                          _buildFilterTabs(
-                            context: context,
-                            totalAllDocs: totalAllDocs,
-                            pendingUploadCount: pendingUploadRequired,
-                            inReviewCount: pendingReviewCount,
-                            rejectedCount: rejectedCount,
-                            approvedCount: approvedCount,
-                          ),
-                          const SizedBox(height: 20),
+        // Collect all uploaded (downloadable/shareable) docs currently present
+        final allSelectableByKey = <String, EngineerDocument>{};
+        for (final def in definitions) {
+          final doc = latestByType[def.type];
+          if (doc != null && doc.fileUrl.trim().isNotEmpty) {
+            allSelectableByKey[_docSelectionKey(doc)] = doc;
+          }
+        }
+        for (final doc in customDocuments) {
+          if (doc.fileUrl.trim().isNotEmpty) {
+            allSelectableByKey[_docSelectionKey(doc)] = doc;
+          }
+        }
 
-                          if (_selectedFilter != _DocFilter.all && !hasAnyVisible)
-                            _buildFilterEmptyCard(context, _selectedFilter)
-                          else ...[
-                            if (visibleRequired.isNotEmpty) ...[
-                              Padding(
-                                padding: const EdgeInsets.only(left: 4, bottom: 12),
-                                child: Row(
-                                  children: [
-                                    Text(
-                                      "Required Documents",
-                                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+        final visibleSelectableDocs = <EngineerDocument>[
+          for (final def in visibleRequired)
+            if (latestByType[def.type] != null &&
+                latestByType[def.type]!.fileUrl.trim().isNotEmpty)
+              latestByType[def.type]!,
+          for (final def in visibleOptional)
+            if (latestByType[def.type] != null &&
+                latestByType[def.type]!.fileUrl.trim().isNotEmpty)
+              latestByType[def.type]!,
+          for (final doc in visibleCustom)
+            if (doc.fileUrl.trim().isNotEmpty) doc,
+        ];
+
+        final selectedDocs = _selectedDocKeys
+            .map((k) => allSelectableByKey[k])
+            .whereType<EngineerDocument>()
+            .toList(growable: false);
+        final allVisibleSelected = visibleSelectableDocs.isNotEmpty &&
+            visibleSelectableDocs
+                .every((d) => _selectedDocKeys.contains(_docSelectionKey(d)));
+
+        return PopScope(
+          canPop: !_isSelectionMode,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop && _isSelectionMode && !state.isBulkProcessing) {
+              _exitSelectionMode();
+            }
+          },
+          child: Scaffold(
+            backgroundColor: cs.surface,
+            bottomNavigationBar: _isSelectionMode
+                ? _buildBulkSelectionBottomBar(
+                    context: context,
+                    state: state,
+                    selectedDocs: selectedDocs,
+                  )
+                : null,
+            body: SafeArea(
+              child: RefreshIndicator(
+                onRefresh: () async {
+                  // Required-document rules are managed by Admin and may have
+                  // changed since this screen was opened. Refresh them together
+                  // with the engineer's uploaded-document list.
+                  final requirementsRefresh =
+                      RequiredDocumentsStore.refresh(token: _token);
+                  context.read<DocumentsBloc>().add(LoadDocumentsRequested(
+                      sessionToken: _token, showLoader: true));
+                  await requirementsRefresh;
+                  await Future.delayed(const Duration(milliseconds: 600));
+                },
+                child: CustomScrollView(
+                  slivers: [
+                    SliverAppBar(
+                      pinned: true,
+                      backgroundColor: _isSelectionMode
+                          ? cs.primaryContainer.withValues(alpha: 0.45)
+                          : cs.surface,
+                      scrolledUnderElevation: 1,
+                      leading: _isSelectionMode
+                          ? IconButton(
+                              onPressed: state.isBulkProcessing
+                                  ? null
+                                  : _exitSelectionMode,
+                              tooltip: "Cancel selection",
+                              icon: const Icon(Icons.close_rounded),
+                            )
+                          : null,
+                      title: _isSelectionMode
+                          ? Text(
+                              selectedDocs.isEmpty
+                                  ? "Select documents"
+                                  : "${selectedDocs.length} selected",
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .titleMedium
+                                  ?.copyWith(fontWeight: FontWeight.bold),
+                            )
+                          : Row(
+                              children: [
+                                Icon(Icons.folder_shared_rounded,
+                                    color: cs.primary),
+                                const SizedBox(width: 12),
+                                Text(
+                                  "My Documents",
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .titleLarge
+                                      ?.copyWith(
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                ),
+                              ],
+                            ),
+                      actions: _isSelectionMode
+                          ? [
+                              if (visibleSelectableDocs.isNotEmpty)
+                                TextButton(
+                                  onPressed: state.isBulkProcessing
+                                      ? null
+                                      : () => _toggleSelectAllVisible(
+                                          visibleSelectableDocs),
+                                  child: Text(
+                                    allVisibleSelected ? "Clear" : "Select all",
+                                    style: const TextStyle(
+                                        fontWeight: FontWeight.bold),
+                                  ),
+                                ),
+                              const SizedBox(width: 6),
+                            ]
+                          : [
+                              if (!isLoading && allSelectableByKey.isNotEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.only(right: 8),
+                                  child: TextButton.icon(
+                                    onPressed: () => _enterSelectionMode(),
+                                    icon: const Icon(Icons.checklist_rounded,
+                                        size: 18),
+                                    label: const Text(
+                                      "Select",
+                                      style: TextStyle(
+                                          fontWeight: FontWeight.bold),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                    ),
+                    if (isLoading)
+                      const SliverFillRemaining(
+                        child: Center(child: CircularProgressIndicator()),
+                      )
+                    else
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 20, vertical: 12),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              _buildComplianceSummaryCard(
+                                context: context,
+                                streamName: department,
+                                totalRequired: totalRequired,
+                                uploadedRequired: validUploadedRequired,
+                                progress: progress,
+                                requiredDefinitions: requiredDefinitions,
+                                latestByType: latestByType,
+                              ),
+                              if (rejectedCount > 0) ...[
+                                const SizedBox(height: 12),
+                                _buildRejectionAlertBanner(
+                                    context, rejectedCount),
+                              ],
+                              const SizedBox(height: 4),
+                              _UploadRulesButton(
+                                loadError: state.status == DocumentsStatus.error
+                                    ? state.errorMessage
+                                    : null,
+                              ),
+                              const SizedBox(height: 12),
+                              _buildFilterTabs(
+                                context: context,
+                                totalAllDocs: totalAllDocs,
+                                pendingUploadCount: pendingUploadRequired,
+                                inReviewCount: pendingReviewCount,
+                                rejectedCount: rejectedCount,
+                                approvedCount: approvedCount,
+                              ),
+                              const SizedBox(height: 20),
+                              if (_selectedFilter != _DocFilter.all &&
+                                  !hasAnyVisible)
+                                _buildFilterEmptyCard(context, _selectedFilter)
+                              else ...[
+                                if (visibleRequired.isNotEmpty) ...[
+                                  Padding(
+                                    padding: const EdgeInsets.only(
+                                        left: 4, bottom: 12),
+                                    child: Row(
+                                      children: [
+                                        Text(
+                                          "Required Documents",
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .titleMedium
+                                              ?.copyWith(
+                                                fontWeight: FontWeight.bold,
+                                                color: cs.primary,
+                                              ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 8, vertical: 2),
+                                          decoration: BoxDecoration(
+                                            color: cs.primary
+                                                .withValues(alpha: 0.1),
+                                            borderRadius:
+                                                BorderRadius.circular(10),
+                                          ),
+                                          child: Text(
+                                            "$validUploadedRequired/$totalRequired",
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.bold,
+                                              color: cs.primary,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  ...visibleRequired.map((definition) {
+                                    final doc = latestByType[definition.type];
+                                    final busyKey =
+                                        "upload::${definition.type}";
+                                    final hasFile = doc != null &&
+                                        doc.fileUrl.trim().isNotEmpty;
+                                    final isCardSelected = hasFile &&
+                                        _selectedDocKeys
+                                            .contains(_docSelectionKey(doc));
+                                    return Padding(
+                                      padding:
+                                          const EdgeInsets.only(bottom: 16),
+                                      child: _DocumentCard(
+                                        title: definition.displayName,
+                                        requiredLabel:
+                                            _requiredLabel(definition, doc),
+                                        requiredColor: _requiredColor(
+                                            context, definition, doc),
+                                        statusLabel: _statusLabel(doc),
+                                        statusColor: _statusColor(context, doc),
+                                        expiryLabel: _expiredLabel(doc),
+                                        expiryColor:
+                                            Theme.of(context).colorScheme.error,
+                                        remarks: doc?.adminRemarks,
+                                        helperText: null,
+                                        helperColor: null,
+                                        fieldValues:
+                                            doc?.fieldValues ?? const {},
+                                        isUploading:
+                                            state.busyKeys.contains(busyKey),
+                                        isViewing: doc != null &&
+                                            state.busyKeys
+                                                .contains("view::${doc.id}"),
+                                        onUpload: () => _handleUpload(
+                                            context: context,
+                                            definition: definition,
+                                            busyKey: busyKey,
+                                            state: state),
+                                        onView: hasFile
+                                            ? () => _viewDocument(
+                                                context, doc, state)
+                                            : null,
+                                        onDownload: hasFile
+                                            ? () => _downloadDocument(
+                                                context, doc, state)
+                                            : null,
+                                        onShare: hasFile &&
+                                                !state.isBulkProcessing
+                                            ? () => context
+                                                .read<DocumentsBloc>()
+                                                .add(
+                                                    BulkShareDocumentsRequested(
+                                                        documents: [doc]))
+                                            : null,
+                                        isDownloading: doc != null &&
+                                            state.busyKeys.contains(
+                                                "download::${doc.id}"),
+                                        uploadLabel: doc == null
+                                            ? "Upload"
+                                            : "Re-upload",
+                                        isSelectionMode: _isSelectionMode,
+                                        isSelectable: hasFile,
+                                        isSelected: isCardSelected,
+                                        onToggleSelect: hasFile
+                                            ? () => _toggleDocSelection(doc)
+                                            : null,
+                                        onLongPress:
+                                            hasFile && !_isSelectionMode
+                                                ? () => _enterSelectionMode(doc)
+                                                : null,
+                                      ),
+                                    );
+                                  }),
+                                ],
+                                if (visibleOptional.isNotEmpty) ...[
+                                  const SizedBox(height: 16),
+                                  Padding(
+                                    padding: const EdgeInsets.only(
+                                        left: 4, bottom: 12),
+                                    child: Text(
+                                      "Optional Documents",
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .titleMedium
+                                          ?.copyWith(
                                             fontWeight: FontWeight.bold,
                                             color: cs.primary,
                                           ),
                                     ),
-                                    const SizedBox(width: 8),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                      decoration: BoxDecoration(
-                                        color: cs.primary.withValues(alpha: 0.1),
-                                        borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  ...visibleOptional.map((definition) {
+                                    final doc = latestByType[definition.type];
+                                    final busyKey =
+                                        "upload::${definition.type}";
+                                    final hasFile = doc != null &&
+                                        doc.fileUrl.trim().isNotEmpty;
+                                    final isCardSelected = hasFile &&
+                                        _selectedDocKeys
+                                            .contains(_docSelectionKey(doc));
+                                    return Padding(
+                                      padding:
+                                          const EdgeInsets.only(bottom: 16),
+                                      child: _DocumentCard(
+                                        title: definition.displayName,
+                                        requiredLabel:
+                                            _requiredLabel(definition, doc),
+                                        requiredColor: _requiredColor(
+                                            context, definition, doc),
+                                        statusLabel: _statusLabel(doc),
+                                        statusColor: _statusColor(context, doc),
+                                        expiryLabel: _expiredLabel(doc),
+                                        expiryColor:
+                                            Theme.of(context).colorScheme.error,
+                                        remarks: doc?.adminRemarks,
+                                        helperText: null,
+                                        helperColor: null,
+                                        fieldValues:
+                                            doc?.fieldValues ?? const {},
+                                        isUploading:
+                                            state.busyKeys.contains(busyKey),
+                                        isViewing: doc != null &&
+                                            state.busyKeys
+                                                .contains("view::${doc.id}"),
+                                        onUpload: () => _handleUpload(
+                                            context: context,
+                                            definition: definition,
+                                            busyKey: busyKey,
+                                            state: state),
+                                        onView: hasFile
+                                            ? () => _viewDocument(
+                                                context, doc, state)
+                                            : null,
+                                        onDownload: hasFile
+                                            ? () => _downloadDocument(
+                                                context, doc, state)
+                                            : null,
+                                        onShare: hasFile &&
+                                                !state.isBulkProcessing
+                                            ? () => context
+                                                .read<DocumentsBloc>()
+                                                .add(
+                                                    BulkShareDocumentsRequested(
+                                                        documents: [doc]))
+                                            : null,
+                                        isDownloading: doc != null &&
+                                            state.busyKeys.contains(
+                                                "download::${doc.id}"),
+                                        uploadLabel: doc == null
+                                            ? "Upload"
+                                            : "Re-upload",
+                                        isSelectionMode: _isSelectionMode,
+                                        isSelectable: hasFile,
+                                        isSelected: isCardSelected,
+                                        onToggleSelect: hasFile
+                                            ? () => _toggleDocSelection(doc)
+                                            : null,
+                                        onLongPress:
+                                            hasFile && !_isSelectionMode
+                                                ? () => _enterSelectionMode(doc)
+                                                : null,
                                       ),
-                                      child: Text(
-                                        "$validUploadedRequired/$totalRequired",
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.bold,
-                                          color: cs.primary,
+                                    );
+                                  }),
+                                ],
+                                if (_selectedFilter == _DocFilter.all ||
+                                    visibleCustom.isNotEmpty) ...[
+                                  const SizedBox(height: 24),
+                                  Row(
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Expanded(
+                                        child: Padding(
+                                          padding:
+                                              const EdgeInsets.only(left: 4),
+                                          child: Text(
+                                            "Custom Documents",
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .titleMedium
+                                                ?.copyWith(
+                                                  fontWeight: FontWeight.bold,
+                                                  color: cs.primary,
+                                                ),
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
                                         ),
                                       ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              ...visibleRequired.map((definition) {
-                                final doc = latestByType[definition.type];
-                                final busyKey = "upload::${definition.type}";
-                                return Padding(
-                                  padding: const EdgeInsets.only(bottom: 16),
-                                  child: _DocumentCard(
-                                    title: definition.displayName,
-                                    requiredLabel: _requiredLabel(definition, doc),
-                                    requiredColor: _requiredColor(context, definition, doc),
-                                    statusLabel: _statusLabel(doc),
-                                    statusColor: _statusColor(context, doc),
-                                    expiryLabel: _expiredLabel(doc),
-                                    expiryColor: Theme.of(context).colorScheme.error,
-                                    remarks: doc?.adminRemarks,
-                                    helperText: null,
-                                    helperColor: null,
-                                    fieldValues: doc?.fieldValues ?? const {},
-                                    isUploading: state.busyKeys.contains(busyKey),
-                                    isViewing: doc != null &&
-                                        state.busyKeys.contains("view::${doc.id}"),
-                                    onUpload: () => _handleUpload(
-                                        context: context,
-                                        definition: definition,
-                                        busyKey: busyKey,
-                                        state: state),
-                                    onView: doc != null && doc.fileUrl.trim().isNotEmpty
-                                        ? () => _viewDocument(context, doc, state)
-                                        : null,
-                                    onDownload: doc != null && doc.fileUrl.trim().isNotEmpty
-                                        ? () => _downloadDocument(context, doc, state)
-                                        : null,
-                                    isDownloading: doc != null &&
-                                        state.busyKeys.contains("download::${doc.id}"),
-                                    uploadLabel: doc == null ? "Upload" : "Re-upload",
+                                      const SizedBox(width: 12),
+                                      if (!_isSelectionMode)
+                                        FilledButton.tonalIcon(
+                                          onPressed: () => _addCustomDocument(
+                                              context, state),
+                                          icon: const Icon(Icons.add_rounded,
+                                              size: 18),
+                                          label: const Text("Add New"),
+                                          style: FilledButton.styleFrom(
+                                            visualDensity:
+                                                VisualDensity.compact,
+                                            shape: RoundedRectangleBorder(
+                                                borderRadius:
+                                                    BorderRadius.circular(12)),
+                                          ),
+                                        ),
+                                    ],
                                   ),
-                                );
-                              }),
-                            ],
-
-                            if (visibleOptional.isNotEmpty) ...[
-                              const SizedBox(height: 16),
-                              Padding(
-                                padding: const EdgeInsets.only(left: 4, bottom: 12),
-                                child: Text(
-                                  "Optional Documents",
-                                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                                        fontWeight: FontWeight.bold,
-                                        color: cs.primary,
-                                      ),
-                                ),
-                              ),
-                              ...visibleOptional.map((definition) {
-                                final doc = latestByType[definition.type];
-                                final busyKey = "upload::${definition.type}";
-                                return Padding(
-                                  padding: const EdgeInsets.only(bottom: 16),
-                                  child: _DocumentCard(
-                                    title: definition.displayName,
-                                    requiredLabel: _requiredLabel(definition, doc),
-                                    requiredColor: _requiredColor(context, definition, doc),
-                                    statusLabel: _statusLabel(doc),
-                                    statusColor: _statusColor(context, doc),
-                                    expiryLabel: _expiredLabel(doc),
-                                    expiryColor: Theme.of(context).colorScheme.error,
-                                    remarks: doc?.adminRemarks,
-                                    helperText: null,
-                                    helperColor: null,
-                                    fieldValues: doc?.fieldValues ?? const {},
-                                    isUploading: state.busyKeys.contains(busyKey),
-                                    isViewing: doc != null &&
-                                        state.busyKeys.contains("view::${doc.id}"),
-                                    onUpload: () => _handleUpload(
-                                        context: context,
-                                        definition: definition,
-                                        busyKey: busyKey,
-                                        state: state),
-                                    onView: doc != null && doc.fileUrl.trim().isNotEmpty
-                                        ? () => _viewDocument(context, doc, state)
-                                        : null,
-                                    onDownload: doc != null && doc.fileUrl.trim().isNotEmpty
-                                        ? () => _downloadDocument(context, doc, state)
-                                        : null,
-                                    isDownloading: doc != null &&
-                                        state.busyKeys.contains("download::${doc.id}"),
-                                    uploadLabel: doc == null ? "Upload" : "Re-upload",
-                                  ),
-                                );
-                              }),
-                            ],
-
-                            if (_selectedFilter == _DocFilter.all || visibleCustom.isNotEmpty) ...[
-                              const SizedBox(height: 24),
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Expanded(
-                                    child: Padding(
-                                      padding: const EdgeInsets.only(left: 4),
-                                      child: Text(
-                                        "Custom Documents",
-                                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                                              fontWeight: FontWeight.bold,
-                                              color: cs.primary,
-                                            ),
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 12),
-                                  FilledButton.tonalIcon(
-                                    onPressed: () => _addCustomDocument(context, state),
-                                    icon: const Icon(Icons.add_rounded, size: 18),
-                                    label: const Text("Add New"),
-                                    style: FilledButton.styleFrom(
-                                      visualDensity: VisualDensity.compact,
-                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                                    ),
-                                  ),
+                                  const SizedBox(height: 12),
+                                  if (customDocuments.isEmpty &&
+                                      _selectedFilter == _DocFilter.all)
+                                    const _EmptyCustomCard()
+                                  else
+                                    ...visibleCustom.map((doc) {
+                                      final busyKey =
+                                          "custom::${doc.documentName}";
+                                      final hasFile =
+                                          doc.fileUrl.trim().isNotEmpty;
+                                      final isCardSelected = hasFile &&
+                                          _selectedDocKeys
+                                              .contains(_docSelectionKey(doc));
+                                      return Padding(
+                                        padding:
+                                            const EdgeInsets.only(bottom: 16),
+                                        child: _DocumentCard(
+                                          title: doc.documentName,
+                                          requiredLabel: _requiredLabel(
+                                              _customDefinition, doc),
+                                          requiredColor: _requiredColor(
+                                              context, _customDefinition, doc),
+                                          statusLabel: _statusLabel(doc),
+                                          statusColor:
+                                              _statusColor(context, doc),
+                                          expiryLabel: _expiredLabel(doc),
+                                          expiryColor: Theme.of(context)
+                                              .colorScheme
+                                              .error,
+                                          remarks: doc.adminRemarks,
+                                          helperText: null,
+                                          helperColor: null,
+                                          fieldValues: doc.fieldValues,
+                                          isUploading:
+                                              state.busyKeys.contains(busyKey),
+                                          isViewing: state.busyKeys
+                                              .contains("view::${doc.id}"),
+                                          isDownloading: state.busyKeys
+                                              .contains("download::${doc.id}"),
+                                          onUpload: () => _handleUpload(
+                                            context: context,
+                                            definition: _customDefinition,
+                                            customDocumentName:
+                                                doc.documentName,
+                                            busyKey: busyKey,
+                                            state: state,
+                                          ),
+                                          onView: hasFile
+                                              ? () => _viewDocument(
+                                                  context, doc, state)
+                                              : null,
+                                          onDownload: hasFile
+                                              ? () => _downloadDocument(
+                                                  context, doc, state)
+                                              : null,
+                                          onShare: hasFile &&
+                                                  !state.isBulkProcessing
+                                              ? () => context
+                                                  .read<DocumentsBloc>()
+                                                  .add(
+                                                      BulkShareDocumentsRequested(
+                                                          documents: [doc]))
+                                              : null,
+                                          onDelete: () =>
+                                              _confirmDeleteCustomDocument(
+                                                  context, doc),
+                                          isDeleting: state.busyKeys
+                                              .contains("delete::${doc.id}"),
+                                          uploadLabel: "Re-upload",
+                                          isSelectionMode: _isSelectionMode,
+                                          isSelectable: hasFile,
+                                          isSelected: isCardSelected,
+                                          onToggleSelect: hasFile
+                                              ? () => _toggleDocSelection(doc)
+                                              : null,
+                                          onLongPress: hasFile &&
+                                                  !_isSelectionMode
+                                              ? () => _enterSelectionMode(doc)
+                                              : null,
+                                        ),
+                                      );
+                                    }),
                                 ],
-                              ),
-                              const SizedBox(height: 12),
-                              if (customDocuments.isEmpty && _selectedFilter == _DocFilter.all)
-                                const _EmptyCustomCard()
-                              else
-                                ...visibleCustom.map((doc) {
-                                  final busyKey = "custom::${doc.documentName}";
-                                  return Padding(
-                                    padding: const EdgeInsets.only(bottom: 16),
-                                    child: _DocumentCard(
-                                      title: doc.documentName,
-                                      requiredLabel: _requiredLabel(_customDefinition, doc),
-                                      requiredColor: _requiredColor(context, _customDefinition, doc),
-                                      statusLabel: _statusLabel(doc),
-                                      statusColor: _statusColor(context, doc),
-                                      expiryLabel: _expiredLabel(doc),
-                                      expiryColor: Theme.of(context).colorScheme.error,
-                                      remarks: doc.adminRemarks,
-                                      helperText: null,
-                                      helperColor: null,
-                                      fieldValues: doc.fieldValues,
-                                      isUploading: state.busyKeys.contains(busyKey),
-                                      isViewing: state.busyKeys.contains("view::${doc.id}"),
-                                      isDownloading: state.busyKeys.contains("download::${doc.id}"),
-                                      onUpload: () => _handleUpload(
-                                        context: context,
-                                        definition: _customDefinition,
-                                        customDocumentName: doc.documentName,
-                                        busyKey: busyKey,
-                                        state: state,
-                                      ),
-                                      onView: doc.fileUrl.trim().isNotEmpty
-                                          ? () => _viewDocument(context, doc, state)
-                                          : null,
-                                      onDownload: doc.fileUrl.trim().isNotEmpty
-                                          ? () => _downloadDocument(context, doc, state)
-                                          : null,
-                                      onDelete: () =>
-                                          _confirmDeleteCustomDocument(context, doc),
-                                      isDeleting: state.busyKeys
-                                          .contains("delete::${doc.id}"),
-                                      uploadLabel: "Re-upload",
-                                    ),
-                                  );
-                                }),
+                              ],
+                              const SizedBox(height: 40),
                             ],
-                          ],
-                          const SizedBox(height: 40),
-                        ],
+                          ),
+                        ),
                       ),
-                    ),
-                  ),
-              ],
+                  ],
+                ),
+              ),
             ),
           ),
-          )
         );
       },
+    );
+  }
+
+  Widget _buildBulkSelectionBottomBar({
+    required BuildContext context,
+    required DocumentsState state,
+    required List<EngineerDocument> selectedDocs,
+  }) {
+    final cs = Theme.of(context).colorScheme;
+    final hasSelection = selectedDocs.isNotEmpty;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: cs.surface,
+        border: Border(
+          top: BorderSide(color: cs.outlineVariant.withValues(alpha: 0.7)),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.08),
+            blurRadius: 12,
+            offset: const Offset(0, -3),
+          ),
+        ],
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+          child: state.isBulkProcessing
+              ? Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2.4,
+                        color: cs.primary,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Flexible(
+                      child: Text(
+                        state.bulkProgressMessage ?? "Processing documents...",
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                              fontWeight: FontWeight.w600,
+                              color: cs.onSurface,
+                            ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                )
+              : Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: hasSelection
+                            ? () => context.read<DocumentsBloc>().add(
+                                  BulkDownloadDocumentsRequested(
+                                    documents: selectedDocs,
+                                  ),
+                                )
+                            : null,
+                        icon: const Icon(Icons.download_rounded, size: 19),
+                        label: Text(
+                          hasSelection
+                              ? "Download (${selectedDocs.length})"
+                              : "Download",
+                          style: const TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size(0, 48),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          side: BorderSide(
+                            color:
+                                hasSelection ? cs.primary : cs.outlineVariant,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: FilledButton.icon(
+                        onPressed: hasSelection
+                            ? () => context.read<DocumentsBloc>().add(
+                                  BulkShareDocumentsRequested(
+                                    documents: selectedDocs,
+                                  ),
+                                )
+                            : null,
+                        icon: const Icon(Icons.share_rounded, size: 19),
+                        label: Text(
+                          hasSelection
+                              ? "Share (${selectedDocs.length})"
+                              : "Share",
+                          style: const TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size(0, 48),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+        ),
+      ),
     );
   }
 
@@ -1117,7 +1382,8 @@ class _DocumentUploadViewState extends State<_DocumentUploadView> {
 
   String? _expiredLabel(EngineerDocument? doc) {
     if (doc == null) return null;
-    final definition = _configuredDocumentTypes[doc.documentType.trim().toLowerCase()];
+    final definition =
+        _configuredDocumentTypes[doc.documentType.trim().toLowerCase()];
     if (definition == null) return null;
 
     final expiryFields = definition.fields.where(
@@ -1268,7 +1534,8 @@ class _DocumentUploadViewState extends State<_DocumentUploadView> {
               ),
               if (totalRequired > 0)
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                   decoration: BoxDecoration(
                     color: isAllApproved
                         ? const Color(0xFF10B981).withValues(alpha: 0.15)
@@ -1280,7 +1547,8 @@ class _DocumentUploadViewState extends State<_DocumentUploadView> {
                     style: TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.bold,
-                      color: isAllApproved ? const Color(0xFF10B981) : cs.primary,
+                      color:
+                          isAllApproved ? const Color(0xFF10B981) : cs.primary,
                     ),
                   ),
                 ),
@@ -1294,7 +1562,8 @@ class _DocumentUploadViewState extends State<_DocumentUploadView> {
               decoration: BoxDecoration(
                 color: cs.surface.withValues(alpha: 0.8),
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.5)),
+                border:
+                    Border.all(color: cs.outlineVariant.withValues(alpha: 0.5)),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1313,19 +1582,24 @@ class _DocumentUploadViewState extends State<_DocumentUploadView> {
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Text("• ", style: TextStyle(fontWeight: FontWeight.bold)),
+                          const Text("• ",
+                              style: TextStyle(fontWeight: FontWeight.bold)),
                           Expanded(
                             child: Text(
                               "${entry.key}: ${entry.value}",
-                              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .bodySmall
+                                  ?.copyWith(
                                     color: entry.value.startsWith("Rejected")
                                         ? cs.error
                                         : entry.value == "Awaiting approval"
                                             ? Colors.amber.shade900
                                             : cs.onSurfaceVariant,
-                                    fontWeight: entry.value.startsWith("Rejected")
-                                        ? FontWeight.w600
-                                        : FontWeight.normal,
+                                    fontWeight:
+                                        entry.value.startsWith("Rejected")
+                                            ? FontWeight.w600
+                                            : FontWeight.normal,
                                   ),
                             ),
                           ),
@@ -1355,8 +1629,10 @@ class _DocumentUploadViewState extends State<_DocumentUploadView> {
               Text(
                 [
                   if (notUploadedCount > 0) "$notUploadedCount not uploaded",
-                  if (inReviewRequiredCount > 0) "$inReviewRequiredCount in review",
-                  if (rejectedRequiredCount > 0) "$rejectedRequiredCount rejected",
+                  if (inReviewRequiredCount > 0)
+                    "$inReviewRequiredCount in review",
+                  if (rejectedRequiredCount > 0)
+                    "$rejectedRequiredCount rejected",
                 ].join("  •  "),
                 style: Theme.of(context).textTheme.labelSmall?.copyWith(
                       color: cs.onSurfaceVariant,
@@ -1612,13 +1888,15 @@ class _DocumentUploadViewState extends State<_DocumentUploadView> {
     switch (filter) {
       case _DocFilter.actionNeeded:
         title = "No Actions Needed";
-        message = "All required documents are uploaded and none need replacement.";
+        message =
+            "All required documents are uploaded and none need replacement.";
         icon = Icons.check_circle_outline_rounded;
         iconColor = const Color(0xFF10B981);
         break;
       case _DocFilter.inReview:
         title = "No Documents In Review";
-        message = "You don't have any documents currently awaiting admin review.";
+        message =
+            "You don't have any documents currently awaiting admin review.";
         icon = Icons.schedule_rounded;
         iconColor = const Color(0xFFF59E0B);
         break;
@@ -1639,10 +1917,16 @@ class _DocumentUploadViewState extends State<_DocumentUploadView> {
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 32, horizontal: 20),
       decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.35),
+        color: Theme.of(context)
+            .colorScheme
+            .surfaceContainerHighest
+            .withValues(alpha: 0.35),
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: Theme.of(context).colorScheme.outlineVariant.withValues(alpha: 0.5),
+          color: Theme.of(context)
+              .colorScheme
+              .outlineVariant
+              .withValues(alpha: 0.5),
         ),
       ),
       child: Column(
@@ -1756,63 +2040,6 @@ class _DocumentDetailsSheetState extends State<_DocumentDetailsSheet> {
     Navigator.of(context).pop(_values);
   }
 
-  InputDecoration _inputDecoration({
-    required BuildContext context,
-    required String label,
-    required String? helperText,
-    required String? errorText,
-    Widget? suffixIcon,
-  }) {
-    final cs = Theme.of(context).colorScheme;
-    final hasError = errorText != null && errorText.isNotEmpty;
-    final borderRadius = BorderRadius.circular(16);
-    return InputDecoration(
-      labelText: label,
-      helperText: helperText,
-      errorText: errorText,
-      errorMaxLines: 2,
-      prefixIcon: Icon(
-        Icons.edit_outlined,
-        color: hasError ? cs.error : cs.primary,
-      ),
-      suffixIcon: suffixIcon ??
-          (hasError ? Icon(Icons.error_rounded, color: cs.error) : null),
-      filled: true,
-      fillColor: hasError
-          ? cs.errorContainer.withValues(alpha: 0.1)
-          : cs.surfaceContainerHighest.withValues(alpha: 0.3),
-      border: OutlineInputBorder(
-        borderRadius: borderRadius,
-        borderSide: BorderSide(color: cs.outline.withValues(alpha: 0.2)),
-      ),
-      enabledBorder: OutlineInputBorder(
-        borderRadius: borderRadius,
-        borderSide: BorderSide(
-          color: hasError ? cs.error : cs.outline.withValues(alpha: 0.2),
-          width: hasError ? 1.5 : 1,
-        ),
-      ),
-      focusedBorder: OutlineInputBorder(
-        borderRadius: borderRadius,
-        borderSide: BorderSide(color: hasError ? cs.error : cs.primary, width: 2),
-      ),
-      errorBorder: OutlineInputBorder(
-        borderRadius: borderRadius,
-        borderSide: BorderSide(color: cs.error, width: 1.5),
-      ),
-      focusedErrorBorder: OutlineInputBorder(
-        borderRadius: borderRadius,
-        borderSide: BorderSide(color: cs.error, width: 2),
-      ),
-      errorStyle: TextStyle(
-        color: cs.error,
-        fontWeight: FontWeight.w500,
-        fontSize: 12,
-      ),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
@@ -1873,8 +2100,9 @@ class _DocumentDetailsSheetState extends State<_DocumentDetailsSheet> {
                       CheckboxListTile(
                         contentPadding: EdgeInsets.zero,
                         title: Text(label),
-                        subtitle:
-                            field.helpText == null ? null : Text(field.helpText!),
+                        subtitle: field.helpText == null
+                            ? null
+                            : Text(field.helpText!),
                         value: _values[field.key] == true,
                         onChanged: (value) => setState(() {
                           _values[field.key] = value == true;
@@ -1960,9 +2188,15 @@ class _DocumentCard extends StatefulWidget {
     required this.onUpload,
     required this.onView,
     this.onDownload,
+    this.onShare,
     this.onDelete,
     this.isDeleting = false,
     required this.uploadLabel,
+    this.isSelectionMode = false,
+    this.isSelectable = false,
+    this.isSelected = false,
+    this.onToggleSelect,
+    this.onLongPress,
   });
 
   final String title;
@@ -1982,9 +2216,15 @@ class _DocumentCard extends StatefulWidget {
   final VoidCallback onUpload;
   final VoidCallback? onView;
   final VoidCallback? onDownload;
+  final VoidCallback? onShare;
   final VoidCallback? onDelete;
   final bool isDeleting;
   final String uploadLabel;
+  final bool isSelectionMode;
+  final bool isSelectable;
+  final bool isSelected;
+  final VoidCallback? onToggleSelect;
+  final VoidCallback? onLongPress;
 
   @override
   State<_DocumentCard> createState() => _DocumentCardState();
@@ -1999,308 +2239,391 @@ class _DocumentCardState extends State<_DocumentCard> {
     final displayRemarks = (widget.remarks ?? "").trim();
     final displayHelper = (widget.helperText ?? "").trim();
     final displayFieldValues = widget.fieldValues.entries
-        .where((entry) => entry.value != null && entry.value.toString().trim().isNotEmpty)
+        .where((entry) =>
+            entry.value != null && entry.value.toString().trim().isNotEmpty)
         .toList();
-    
+
     final isApproved = widget.statusLabel.toLowerCase() == "approved";
-    final isRejected = widget.statusLabel.toLowerCase() == "rejected";
+    final isRejected = widget.statusLabel.toLowerCase().startsWith("rejected");
     final isExpired = (widget.expiryLabel ?? "").trim().isNotEmpty;
     final useCompactActions = widget.onDelete != null;
+    final isDimmedInSelection = widget.isSelectionMode && !widget.isSelectable;
 
-    final cardBackgroundColor = isExpired
-        ? cs.errorContainer.withValues(alpha: 0.16)
-        : isApproved
-        ? const Color(0xFF10B981).withValues(alpha: 0.08)
-        : (isRejected
-            ? cs.errorContainer.withValues(alpha: 0.15)
-            : cs.surface);
+    final cardBackgroundColor = widget.isSelected
+        ? cs.primaryContainer.withValues(alpha: 0.35)
+        : isExpired
+            ? cs.errorContainer.withValues(alpha: 0.16)
+            : isApproved
+                ? const Color(0xFF10B981).withValues(alpha: 0.08)
+                : (isRejected
+                    ? cs.errorContainer.withValues(alpha: 0.15)
+                    : cs.surface);
 
-    final cardBorderColor = isExpired
-        ? cs.error.withValues(alpha: 0.5)
-        : isApproved
-        ? const Color(0xFF10B981).withValues(alpha: 0.3)
-        : (isRejected
-            ? cs.error.withValues(alpha: 0.3)
-            : cs.outlineVariant.withValues(alpha: 0.6));
+    final cardBorderColor = widget.isSelected
+        ? cs.primary
+        : isExpired
+            ? cs.error.withValues(alpha: 0.5)
+            : isApproved
+                ? const Color(0xFF10B981).withValues(alpha: 0.3)
+                : (isRejected
+                    ? cs.error.withValues(alpha: 0.3)
+                    : cs.outlineVariant.withValues(alpha: 0.6));
 
-    return Card(
-      elevation: 0,
-      margin: EdgeInsets.zero,
-      color: cardBackgroundColor,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: cardBorderColor),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          InkWell(
-            onTap: () => setState(() => _isExpanded = !_isExpanded),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Expanded(
-                    child: Text(
-                      widget.title,
-                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                            fontWeight: FontWeight.bold,
-                            color: cs.onSurface,
-                          ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (isExpired) ...[
-                        StatusChip(
-                          label: widget.expiryLabel!,
-                          color: widget.expiryColor ?? cs.error,
-                          textColor: Colors.white,
-                        ),
-                        const SizedBox(width: 6),
-                      ],
-                      StatusChip(
-                          label: widget.statusLabel,
-                          color: widget.statusColor,
-                          textColor: Colors.white),
-                      const SizedBox(width: 6),
-                      Icon(
-                        _isExpanded
-                            ? Icons.keyboard_arrow_up_rounded
-                            : Icons.keyboard_arrow_down_rounded,
-                        color: cs.onSurfaceVariant,
-                        size: 22,
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
+    return Opacity(
+      opacity: isDimmedInSelection ? 0.45 : 1.0,
+      child: Card(
+        elevation: 0,
+        margin: EdgeInsets.zero,
+        color: cardBackgroundColor,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(
+            color: cardBorderColor,
+            width: widget.isSelected ? 1.8 : 1.0,
           ),
-
-          if (isRejected && displayRemarks.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
-              child: Text(
-                "Admin remark: $displayRemarks",
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: cs.error,
-                      fontWeight: FontWeight.w600,
-                    ),
-              ),
-            ),
-          
-          if (_isExpanded) ...[
-            if (displayFieldValues.isNotEmpty)
-              Container(
-                margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: cs.primaryContainer.withValues(alpha: 0.35),
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: displayFieldValues
-                      .map((entry) => Padding(
-                            padding: const EdgeInsets.only(bottom: 4),
-                            child: Text(
-                              "${_fieldLabel(entry.key)}: ${_fieldValue(entry.value)}",
-                              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                    color: cs.onSurface,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                            ),
-                          ))
-                      .toList(),
-                ),
-              ),
-            if (displayHelper.isNotEmpty ||
-                (displayRemarks.isNotEmpty && !isRejected))
-              Container(
-                margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                decoration: BoxDecoration(
-                  color: isApproved
-                      ? const Color(0xFF10B981).withValues(alpha: 0.1)
-                      : cs.surfaceContainerHighest.withValues(alpha: 0.5),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(
-                    color: isApproved
-                        ? const Color(0xFF10B981).withValues(alpha: 0.3)
-                        : cs.outlineVariant.withValues(alpha: 0.5),
-                  ),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            InkWell(
+              onTap: widget.isSelectionMode
+                  ? (widget.isSelectable ? widget.onToggleSelect : null)
+                  : () => setState(() => _isExpanded = !_isExpanded),
+              onLongPress: widget.onLongPress,
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    if (displayHelper.isNotEmpty)
-                      Row(
-                        children: [
-                          Icon(Icons.info_outline_rounded, size: 16, color: widget.helperColor ?? cs.onSurfaceVariant),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              displayHelper,
-                              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                    color: widget.helperColor ?? cs.onSurfaceVariant,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                            ),
+                    if (widget.isSelectionMode) ...[
+                      SizedBox(
+                        width: 24,
+                        height: 24,
+                        child: Checkbox(
+                          value: widget.isSelected,
+                          onChanged: widget.isSelectable
+                              ? (_) => widget.onToggleSelect?.call()
+                              : null,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(6),
                           ),
-                        ],
+                          visualDensity: VisualDensity.compact,
+                        ),
                       ),
-                    if (displayHelper.isNotEmpty &&
-                        displayRemarks.isNotEmpty &&
-                        !isRejected)
-                      const SizedBox(height: 8),
-                    if (displayRemarks.isNotEmpty && !isRejected)
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
+                      const SizedBox(width: 10),
+                    ],
+                    Expanded(
+                      child: Text(
+                        widget.title,
+                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.bold,
+                              color: cs.onSurface,
+                            ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (isExpired) ...[
+                          StatusChip(
+                            label: widget.expiryLabel!,
+                            color: widget.expiryColor ?? cs.error,
+                            textColor: Colors.white,
+                          ),
+                          const SizedBox(width: 6),
+                        ],
+                        StatusChip(
+                            label: widget.statusLabel,
+                            color: widget.statusColor,
+                            textColor: Colors.white),
+                        if (!widget.isSelectionMode) ...[
+                          const SizedBox(width: 6),
                           Icon(
-                            isApproved
-                                ? Icons.verified_user_outlined
-                                : Icons.feedback_rounded,
-                            size: 16,
-                            color: isApproved
-                                ? const Color(0xFF10B981)
-                                : cs.error,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              "Remarks: $displayRemarks",
-                              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                    color: isApproved
-                                        ? const Color(0xFF10B981)
-                                        : cs.error,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                            ),
+                            _isExpanded
+                                ? Icons.keyboard_arrow_up_rounded
+                                : Icons.keyboard_arrow_down_rounded,
+                            color: cs.onSurfaceVariant,
+                            size: 22,
                           ),
                         ],
-                      ),
+                      ],
+                    ),
                   ],
                 ),
               ),
-              
-            Container(
-              padding: EdgeInsets.all(useCompactActions ? 10 : 16),
-              decoration: BoxDecoration(
-                color: cs.surfaceContainerHighest.withValues(alpha: 0.2),
-                border: Border(
-                  top: BorderSide(color: cs.outlineVariant.withValues(alpha: 0.4)),
+            ),
+            if (isRejected && displayRemarks.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
+                child: Text(
+                  "Admin remark: $displayRemarks",
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: cs.error,
+                        fontWeight: FontWeight.w600,
+                      ),
                 ),
               ),
-              child: Row(
-                children: [
-                  if (widget.onView != null) ...[
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: widget.isViewing ? null : widget.onView,
-                        icon: widget.isViewing
-                            ? SizedBox(
-                                width: 14,
-                                height: 14,
-                                child: CircularProgressIndicator(
-                                    strokeWidth: 2, color: cs.primary),
-                              )
-                            : const Icon(Icons.visibility_rounded, size: 16),
-                        label: Text("View", style: TextStyle(fontSize: useCompactActions ? 11 : 13, fontWeight: FontWeight.bold)),
-                        style: OutlinedButton.styleFrom(
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                          minimumSize: Size(0, useCompactActions ? 40 : 44),
-                          padding: const EdgeInsets.symmetric(horizontal: 4),
-                          side: BorderSide(color: cs.outlineVariant),
-                        ),
-                      ),
+            if (_isExpanded && !widget.isSelectionMode) ...[
+              if (displayFieldValues.isNotEmpty)
+                Container(
+                  margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: cs.primaryContainer.withValues(alpha: 0.35),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: displayFieldValues
+                        .map((entry) => Padding(
+                              padding: const EdgeInsets.only(bottom: 4),
+                              child: Text(
+                                "${_fieldLabel(entry.key)}: ${_fieldValue(entry.value)}",
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .bodySmall
+                                    ?.copyWith(
+                                      color: cs.onSurface,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                              ),
+                            ))
+                        .toList(),
+                  ),
+                ),
+              if (displayHelper.isNotEmpty ||
+                  (displayRemarks.isNotEmpty && !isRejected))
+                Container(
+                  margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: isApproved
+                        ? const Color(0xFF10B981).withValues(alpha: 0.1)
+                        : cs.surfaceContainerHighest.withValues(alpha: 0.5),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: isApproved
+                          ? const Color(0xFF10B981).withValues(alpha: 0.3)
+                          : cs.outlineVariant.withValues(alpha: 0.5),
                     ),
-                    if (widget.onDownload != null) ...[
-                      SizedBox(width: useCompactActions ? 4 : 8),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (displayHelper.isNotEmpty)
+                        Row(
+                          children: [
+                            Icon(Icons.info_outline_rounded,
+                                size: 16,
+                                color:
+                                    widget.helperColor ?? cs.onSurfaceVariant),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                displayHelper,
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .bodySmall
+                                    ?.copyWith(
+                                      color: widget.helperColor ??
+                                          cs.onSurfaceVariant,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      if (displayHelper.isNotEmpty &&
+                          displayRemarks.isNotEmpty &&
+                          !isRejected)
+                        const SizedBox(height: 8),
+                      if (displayRemarks.isNotEmpty && !isRejected)
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(
+                              isApproved
+                                  ? Icons.verified_user_outlined
+                                  : Icons.feedback_rounded,
+                              size: 16,
+                              color: isApproved
+                                  ? const Color(0xFF10B981)
+                                  : cs.error,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                "Remarks: $displayRemarks",
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .bodySmall
+                                    ?.copyWith(
+                                      color: isApproved
+                                          ? const Color(0xFF10B981)
+                                          : cs.error,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                              ),
+                            ),
+                          ],
+                        ),
+                    ],
+                  ),
+                ),
+              Container(
+                padding: EdgeInsets.all(useCompactActions ? 10 : 16),
+                decoration: BoxDecoration(
+                  color: cs.surfaceContainerHighest.withValues(alpha: 0.2),
+                  border: Border(
+                    top: BorderSide(
+                        color: cs.outlineVariant.withValues(alpha: 0.4)),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    if (widget.onView != null) ...[
                       Expanded(
                         child: OutlinedButton.icon(
-                          onPressed: widget.isDownloading ? null : widget.onDownload,
-                          icon: widget.isDownloading
+                          onPressed: widget.isViewing ? null : widget.onView,
+                          icon: widget.isViewing
                               ? SizedBox(
                                   width: 14,
                                   height: 14,
                                   child: CircularProgressIndicator(
                                       strokeWidth: 2, color: cs.primary),
                                 )
-                              : const Icon(Icons.download_rounded, size: 16),
-                          label: Text("Save", style: TextStyle(fontSize: useCompactActions ? 11 : 13, fontWeight: FontWeight.bold)),
+                              : const Icon(Icons.visibility_rounded, size: 16),
+                          label: Text("View",
+                              style: TextStyle(
+                                  fontSize: useCompactActions ? 11 : 13,
+                                  fontWeight: FontWeight.bold)),
                           style: OutlinedButton.styleFrom(
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12)),
                             minimumSize: Size(0, useCompactActions ? 40 : 44),
                             padding: const EdgeInsets.symmetric(horizontal: 4),
                             side: BorderSide(color: cs.outlineVariant),
                           ),
                         ),
                       ),
+                      if (widget.onDownload != null) ...[
+                        SizedBox(width: useCompactActions ? 4 : 8),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed:
+                                widget.isDownloading ? null : widget.onDownload,
+                            icon: widget.isDownloading
+                                ? SizedBox(
+                                    width: 14,
+                                    height: 14,
+                                    child: CircularProgressIndicator(
+                                        strokeWidth: 2, color: cs.primary),
+                                  )
+                                : const Icon(Icons.download_rounded, size: 16),
+                            label: Text("Save",
+                                style: TextStyle(
+                                    fontSize: useCompactActions ? 11 : 13,
+                                    fontWeight: FontWeight.bold)),
+                            style: OutlinedButton.styleFrom(
+                              shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12)),
+                              minimumSize: Size(0, useCompactActions ? 40 : 44),
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 4),
+                              side: BorderSide(color: cs.outlineVariant),
+                            ),
+                          ),
+                        ),
+                      ],
+                      if (widget.onShare != null) ...[
+                        SizedBox(width: useCompactActions ? 4 : 8),
+                        SizedBox(
+                          width: useCompactActions ? 38 : 44,
+                          height: useCompactActions ? 40 : 44,
+                          child: OutlinedButton(
+                            onPressed: widget.onShare,
+                            style: OutlinedButton.styleFrom(
+                              padding: EdgeInsets.zero,
+                              shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12)),
+                              side: BorderSide(color: cs.outlineVariant),
+                            ),
+                            child: const Icon(Icons.share_rounded, size: 18),
+                          ),
+                        ),
+                      ],
+                      SizedBox(width: useCompactActions ? 4 : 8),
                     ],
-                    SizedBox(width: useCompactActions ? 4 : 8),
-                  ],
-                  Expanded(
-                    child: FilledButton.icon(
-                      onPressed: widget.isUploading ? null : widget.onUpload,
-                      icon: widget.isUploading
-                          ? const SizedBox(
-                              width: 14,
-                              height: 14,
-                              child: CircularProgressIndicator(
-                                  strokeWidth: 2, color: Colors.white),
-                            )
-                          : Icon(
-                              widget.statusLabel.toLowerCase() != "not uploaded"
-                                  ? Icons.refresh_rounded
-                                  : Icons.upload_file_rounded,
-                              size: 16),
-                      label: Text(widget.uploadLabel, style: TextStyle(fontSize: useCompactActions ? 11 : 13, fontWeight: FontWeight.bold)),
-                      style: FilledButton.styleFrom(
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12)),
-                        minimumSize: Size(0, useCompactActions ? 40 : 44),
-                        padding: const EdgeInsets.symmetric(horizontal: 4),
-                      ),
-                    ),
-                  ),
-                  if (widget.onDelete != null) ...[
-                    const SizedBox(width: 4),
                     Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: widget.isDeleting ? null : widget.onDelete,
-                        icon: widget.isDeleting
-                            ? SizedBox(
+                      child: FilledButton.icon(
+                        onPressed: widget.isUploading ? null : widget.onUpload,
+                        icon: widget.isUploading
+                            ? const SizedBox(
                                 width: 14,
                                 height: 14,
                                 child: CircularProgressIndicator(
-                                    strokeWidth: 2, color: cs.error),
+                                    strokeWidth: 2, color: Colors.white),
                               )
-                            : const Icon(Icons.delete_outline_rounded, size: 16),
-                        label: const Text("Delete", style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: cs.error,
-                          side: BorderSide(color: cs.error.withValues(alpha: 0.6)),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                          minimumSize: const Size(0, 40),
-                          padding: const EdgeInsets.symmetric(horizontal: 2),
+                            : Icon(
+                                widget.statusLabel.toLowerCase() !=
+                                        "not uploaded"
+                                    ? Icons.refresh_rounded
+                                    : Icons.upload_file_rounded,
+                                size: 16),
+                        label: Text(widget.uploadLabel,
+                            style: TextStyle(
+                                fontSize: useCompactActions ? 11 : 13,
+                                fontWeight: FontWeight.bold)),
+                        style: FilledButton.styleFrom(
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12)),
+                          minimumSize: Size(0, useCompactActions ? 40 : 44),
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
                         ),
                       ),
                     ),
+                    if (widget.onDelete != null) ...[
+                      const SizedBox(width: 4),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: widget.isDeleting ? null : widget.onDelete,
+                          icon: widget.isDeleting
+                              ? SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(
+                                      strokeWidth: 2, color: cs.error),
+                                )
+                              : const Icon(Icons.delete_outline_rounded,
+                                  size: 16),
+                          label: const Text("Delete",
+                              style: TextStyle(
+                                  fontSize: 11, fontWeight: FontWeight.bold)),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: cs.error,
+                            side: BorderSide(
+                                color: cs.error.withValues(alpha: 0.6)),
+                            shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12)),
+                            minimumSize: const Size(0, 40),
+                            padding: const EdgeInsets.symmetric(horizontal: 2),
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
-            ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
@@ -2447,7 +2770,8 @@ class _EmptyCustomCard extends StatelessWidget {
                 color: cs.primaryContainer,
                 shape: BoxShape.circle,
               ),
-              child: Icon(Icons.folder_open_rounded, size: 40, color: cs.primary),
+              child:
+                  Icon(Icons.folder_open_rounded, size: 40, color: cs.primary),
             ),
             const SizedBox(height: 20),
             Text(
@@ -2592,10 +2916,12 @@ List<_DocumentDefinition> _getDefinitionsForRequiredTypes(
     Set<String>? requiredTypes) {
   if (requiredTypes == null) return const <_DocumentDefinition>[];
   final standardDefinitions = {
-    for (final definition in _allStandardDefinitions) definition.type: definition,
+    for (final definition in _allStandardDefinitions)
+      definition.type: definition,
   };
   return requiredTypes
-      .map((type) => standardDefinitions[type]?.copyWith(isRequired: true) ??
+      .map((type) =>
+          standardDefinitions[type]?.copyWith(isRequired: true) ??
           _DocumentDefinition(
             type: type,
             displayName: type.replaceAll("_", " "),

@@ -79,6 +79,24 @@ class DownloadDocumentToPhoneRequested extends DocumentsEvent {
   List<Object?> get props => [document, busyKey];
 }
 
+class BulkDownloadDocumentsRequested extends DocumentsEvent {
+  final List<EngineerDocument> documents;
+
+  const BulkDownloadDocumentsRequested({required this.documents});
+
+  @override
+  List<Object?> get props => [documents];
+}
+
+class BulkShareDocumentsRequested extends DocumentsEvent {
+  final List<EngineerDocument> documents;
+
+  const BulkShareDocumentsRequested({required this.documents});
+
+  @override
+  List<Object?> get props => [documents];
+}
+
 class DeleteDocumentRequested extends DocumentsEvent {
   final String sessionToken;
   final String documentId;
