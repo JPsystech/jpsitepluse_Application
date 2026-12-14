@@ -103,14 +103,20 @@ class _DocumentUploadViewState extends State<_DocumentUploadView> {
     }
   }
 
-  List<_DocumentDefinition> _configuredDefinitions() =>
-      _getDefinitionsForRequiredTypes(_requiredDocumentTypes).map((definition) {
+  List<_DocumentDefinition> _configuredDefinitions() {
+    final types = {...?_requiredDocumentTypes};
+    for (final configured in _configuredDocumentTypes.values) {
+      if (configured.departmentApplicability == "optional") types.add(configured.code);
+    }
+    return _getDefinitionsForRequiredTypes(types).map((definition) {
         final configured =
             _configuredDocumentTypes[definition.type.trim().toLowerCase()];
-        return configured?.name.isNotEmpty == true
-            ? definition.copyWith(displayName: configured!.name)
-            : definition;
+        return definition.copyWith(
+          displayName: configured?.name.isNotEmpty == true ? configured!.name : definition.displayName,
+          isRequired: _requiredDocumentTypes?.contains(definition.type) ?? false,
+        );
       }).toList();
+  }
 
   void _showSnackBar(BuildContext context, String message,
       {bool isError = false}) {

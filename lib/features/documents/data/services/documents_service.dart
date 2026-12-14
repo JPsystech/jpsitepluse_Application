@@ -299,6 +299,7 @@ class DocumentTypeDefinition {
     required this.fields,
     required this.extensions,
     required this.sources,
+    this.departmentApplicability,
   });
 
   final String code;
@@ -306,11 +307,13 @@ class DocumentTypeDefinition {
   final List<DocumentFieldDefinition> fields;
   final List<String> extensions;
   final List<String> sources;
+  final String? departmentApplicability;
 
   factory DocumentTypeDefinition.fromJson(Map<String, dynamic> json) {
     final rules = json["upload_rules"] is Map ? Map<String, dynamic>.from(json["upload_rules"] as Map) : const <String, dynamic>{};
     return DocumentTypeDefinition(
       code: json["code"]?.toString().trim() ?? "",
+      departmentApplicability: json["department_applicability"]?.toString(),
       name: json["name"]?.toString().trim() ?? "",
       fields: json["field_definitions"] is List ? (json["field_definitions"] as List).whereType<Map>().map((row) => DocumentFieldDefinition.fromJson(Map<String, dynamic>.from(row))).toList() : const [],
       extensions: rules["extensions"] is List ? (rules["extensions"] as List).map((value) => value.toString().toLowerCase()).toList() : const [],
