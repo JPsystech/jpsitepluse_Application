@@ -25,7 +25,8 @@ class _TdsCertificatesScreenState extends State<TdsCertificatesScreen> {
   @override
   void initState() {
     super.initState();
-    _yearFilter = DateTime.now().year;
+    // No year is selected until the user applies a filter.
+    _yearFilter = null;
     _certificates = _load();
   }
 
@@ -95,7 +96,7 @@ class _TdsCertificatesScreenState extends State<TdsCertificatesScreen> {
                   Expanded(
                     child: OutlinedButton(
                       onPressed: () {
-                        draftYear = DateTime.now().year;
+                        draftYear = null;
                         Navigator.of(sheetContext).pop(true);
                       },
                       child: const Text('Clear'),
@@ -214,7 +215,7 @@ class _TdsCertificatesScreenState extends State<TdsCertificatesScreen> {
         actions: [
           IconButton(
             icon: Badge(
-              isLabelVisible: _yearFilter != DateTime.now().year,
+              isLabelVisible: _yearFilter != null,
               child: const Icon(Icons.filter_alt_outlined),
             ),
             tooltip: 'Filter tax documents',
@@ -268,13 +269,13 @@ class _TdsCertificatesScreenState extends State<TdsCertificatesScreen> {
                               : 'No certificates for $_yearFilter',
                           message: _yearFilter == null
                               ? 'Your Form 16, Form 16A, and monthly Form 131 receipts will appear here once they are published.'
-                              : 'Try another year or reset the filter to the current year.',
+                              : 'Try another year or clear the year filter to show all tax documents.',
                           actionLabel:
-                              _yearFilter == null ? 'Refresh' : 'Reset filter',
+                              _yearFilter == null ? 'Refresh' : 'Clear filter',
                           onAction: _yearFilter == null
                               ? _refresh
                               : () async => setState(
-                                  () => _yearFilter = DateTime.now().year),
+                                  () => _yearFilter = null),
                         )
                       else
                         ...visibleRows.map((item) {

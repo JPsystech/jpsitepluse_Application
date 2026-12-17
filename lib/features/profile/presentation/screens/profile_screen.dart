@@ -252,7 +252,7 @@ class _ProfileViewState extends State<_ProfileView> {
   @override
   void initState() {
     super.initState();
-    // Synchronize latest profile attributes (bank details, statutory info, weekly off)
+    // Synchronize latest profile attributes (bank details and statutory info)
     resolveApiBaseUrl();
     SessionStore.syncProfile().then((_) {
       if (mounted) setState(() {});
@@ -331,7 +331,6 @@ class _ProfileViewState extends State<_ProfileView> {
                         initial: initial,
                         department: department,
                         designation: designation,
-                        weeklyOff: eng.weeklyOffDaysDisplay,
                         profilePhotoUrl: eng.profilePhotoUrl,
                       ),
                       const SizedBox(height: 16),
@@ -413,7 +412,6 @@ class _ProfileViewState extends State<_ProfileView> {
     required String initial,
     required String department,
     required String designation,
-    required String weeklyOff,
     String? profilePhotoUrl,
   }) {
     final cs = Theme.of(context).colorScheme;
@@ -581,12 +579,6 @@ class _ProfileViewState extends State<_ProfileView> {
               alignment: WrapAlignment.center,
               children: [
                 _profileHeaderChip(context, "Emp: $empCode", Icons.badge_outlined),
-                if (weeklyOff.trim().isNotEmpty)
-                  _profileHeaderChip(
-                    context,
-                    "Weekly off: ${weeklyOff.trim()}",
-                    Icons.calendar_today_outlined,
-                  ),
               ],
             ),
           ],
@@ -623,7 +615,6 @@ class _ProfileViewState extends State<_ProfileView> {
     final cs = Theme.of(context).colorScheme;
     final dept = (eng.department ?? "").trim();
     final desig = (eng.designation ?? "").trim();
-    final weeklyOff = eng.weeklyOffDaysDisplay;
 
     return Card(
       elevation: 0,
@@ -647,13 +638,6 @@ class _ProfileViewState extends State<_ProfileView> {
             Icons.badge_outlined,
             "Designation",
             desig.isNotEmpty ? desig : "Field Engineer",
-          ),
-          Divider(height: 1, indent: 56, color: cs.outlineVariant.withValues(alpha: 0.5)),
-          _buildInfoRow(
-            context,
-            Icons.calendar_today_rounded,
-            "Weekly Off",
-            weeklyOff,
           ),
         ],
       ),

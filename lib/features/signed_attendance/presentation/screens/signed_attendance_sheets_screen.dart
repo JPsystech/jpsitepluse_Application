@@ -52,7 +52,7 @@ class _SignedAttendanceSheetsScreenState
   @override
   void initState() {
     super.initState();
-    _yearFilter = DateTime.now().year;
+    _yearFilter = null;
     _load();
   }
 
@@ -509,7 +509,7 @@ class _SignedAttendanceSheetsScreenState
                   Expanded(
                     child: OutlinedButton(
                       onPressed: () {
-                        draftYear = DateTime.now().year;
+                        draftYear = null;
                         Navigator.of(sheetContext).pop(true);
                       },
                       child: const Text('Clear'),
@@ -546,7 +546,7 @@ class _SignedAttendanceSheetsScreenState
         actions: [
           IconButton(
             icon: Badge(
-              isLabelVisible: _yearFilter != DateTime.now().year,
+              isLabelVisible: _yearFilter != null,
               child: const Icon(Icons.filter_alt_outlined),
             ),
             tooltip: 'Filter signed sheets',
@@ -595,13 +595,12 @@ class _SignedAttendanceSheetsScreenState
                   else if (visibleSheets.isEmpty)
                     _SignSheetStatusCard(
                       icon: Icons.filter_alt_off_outlined,
-                      title: 'No sheets for $_yearFilter',
+                      title: _yearFilter == null ? 'No signed sheets yet' : 'No sheets for $_yearFilter',
                       message:
-                          'Try selecting another year or reset the filter to the current year.',
-                      actionLabel: 'Reset filter',
+                          _yearFilter == null ? 'Upload your monthly client-signed attendance sheets here to track review and verification status.' : 'Try another year or clear the year filter to show all signed sheets.',
+                      actionLabel: _yearFilter == null ? 'Upload sheet' : 'Clear filter',
                       actionIcon: Icons.filter_alt_off_outlined,
-                      onAction: () async =>
-                          setState(() => _yearFilter = DateTime.now().year),
+                      onAction: _yearFilter == null ? _openUploadSheet : () async => setState(() => _yearFilter = null),
                     )
                   else
                     ...visibleSheets.map(

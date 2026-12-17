@@ -393,8 +393,7 @@ class _AttendanceCalendarGrid extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     final bool isDark = Theme.of(context).brightness == Brightness.dark;
 
-    final engineer = SessionStore.current?.engineer;
-    final effectiveWeeklyOffs = weeklyOffDays ?? engineer?.weeklyOffDays ?? const [6];
+    final effectiveWeeklyOffs = weeklyOffDays ?? const <int>[];
     final lopByDate = {for (final day in lopDays) day.leaveDate: day};
 
     // Exact Admin Panel Color Palette (matches MonthlyAttendanceView.module.css)

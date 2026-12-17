@@ -1,7 +1,12 @@
 import "package:flutter/material.dart";
+import "dart:convert";
+
 import "package:flutter_bloc/flutter_bloc.dart";
+import "package:flutter/foundation.dart";
+import "package:http/http.dart" as http;
 import "package:in_app_update/in_app_update.dart";
 import "package:package_info_plus/package_info_plus.dart";
+import "package:url_launcher/url_launcher.dart";
 
 import "package:sitepulse_engineer/features/splash/presentation/bloc/splash_bloc.dart";
 
@@ -100,13 +105,65 @@ class _SplashViewState extends State<_SplashView>
 
   Future<void> _checkForUpdate() async {
     try {
-      final info = await InAppUpdate.checkForUpdate();
-      if (info.updateAvailability == UpdateAvailability.updateAvailable) {
-        await InAppUpdate.performImmediateUpdate();
+      if (defaultTargetPlatform == TargetPlatform.android) {
+        final info = await InAppUpdate.checkForUpdate();
+        if (info.updateAvailability == UpdateAvailability.updateAvailable) {
+          await InAppUpdate.startFlexibleUpdate();
+          await InAppUpdate.completeFlexibleUpdate();
+        }
+      } else if (defaultTargetPlatform == TargetPlatform.iOS) {
+        await _checkIosUpdate();
       }
     } catch (e) {
       debugPrint("InAppUpdate check failed: $e");
     }
+  }
+
+  Future<void> _checkIosUpdate() async {
+    final info = await PackageInfo.fromPlatform();
+    final lookupUri = Uri.https("itunes.apple.com", "/lookup", {
+      "id": "6828742467",
+      "country": "in",
+    });
+    final response = await http.get(lookupUri).timeout(const Duration(seconds: 8));
+    if (response.statusCode != 200) return;
+    final body = response.body;
+    final payload = jsonDecode(body) as Map<String, dynamic>;
+    final results = payload["results"] as List<dynamic>? ?? const [];
+    if (results.isEmpty || !mounted) return;
+
+    final storeVersion = (results.first as Map<String, dynamic>)["version"] as String?;
+    if (storeVersion == null || !_isNewerVersion(storeVersion, info.version)) return;
+    const storeUrl = "https://apps.apple.com/app/id6828742467";
+
+    final shouldUpdate = await showDialog<bool>(
+      context: context,
+      barrierDismissible: true,
+      builder: (context) => AlertDialog(
+        title: const Text("Update available"),
+        content: Text("Version $storeVersion is available. Update from the App Store for the latest fixes and features."),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text("Later")),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text("Update")),
+        ],
+      ),
+    );
+    if (shouldUpdate == true) {
+      await launchUrl(Uri.parse(storeUrl), mode: LaunchMode.externalApplication);
+    }
+  }
+
+  bool _isNewerVersion(String latest, String current) {
+    List<int> parse(String value) => value.split("+").first.split(".")
+        .map((part) => int.tryParse(part) ?? 0).toList();
+    final latestParts = parse(latest);
+    final currentParts = parse(current);
+    for (var i = 0; i < (latestParts.length > currentParts.length ? latestParts.length : currentParts.length); i++) {
+      final latestPart = i < latestParts.length ? latestParts[i] : 0;
+      final currentPart = i < currentParts.length ? currentParts[i] : 0;
+      if (latestPart != currentPart) return latestPart > currentPart;
+    }
+    return false;
   }
 
   @override

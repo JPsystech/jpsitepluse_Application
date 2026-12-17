@@ -26,7 +26,7 @@ class _MyPayoutsScreenState extends State<MyPayoutsScreen> {
   @override
   void initState() {
     super.initState();
-    _yearFilter = DateTime.now().year;
+    _yearFilter = null;
     _data = _load();
   }
 
@@ -103,7 +103,7 @@ class _MyPayoutsScreenState extends State<MyPayoutsScreen> {
                   Expanded(
                     child: OutlinedButton(
                       onPressed: () {
-                        draftYear = DateTime.now().year;
+                        draftYear = null;
                         Navigator.of(sheetContext).pop(true);
                       },
                       child: const Text('Clear'),
@@ -388,7 +388,7 @@ class _MyPayoutsScreenState extends State<MyPayoutsScreen> {
         actions: [
           IconButton(
             icon: Badge(
-              isLabelVisible: _yearFilter != DateTime.now().year,
+              isLabelVisible: _yearFilter != null,
               child: const Icon(Icons.filter_alt_outlined),
             ),
             tooltip: 'Filter payouts',
@@ -414,11 +414,17 @@ class _MyPayoutsScreenState extends State<MyPayoutsScreen> {
           }
           final data = snapshot.data!;
           final estimate = data.estimate;
-          final history = _yearFilter == null
-              ? data.history
-              : data.history
-                  .where((item) => _payoutYear(item) == _yearFilter)
-                  .toList();
+          final now = DateTime.now();
+          final history = data.history.where((item) {
+            final wageMonth = DateTime.tryParse(
+              Map<String, dynamic>.from(item as Map)['wage_month']?.toString() ?? '',
+            );
+            if (wageMonth == null ||
+                (wageMonth.year == now.year && wageMonth.month == now.month)) {
+              return false;
+            }
+            return _yearFilter == null || wageMonth.year == _yearFilter;
+          }).toList();
           final payout = estimate ?? <String, dynamic>{};
 
           final isEstimate = payout['is_estimate'] == true;

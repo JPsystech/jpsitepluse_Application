@@ -29,7 +29,8 @@ class _LeaveScreenState extends State<LeaveScreen> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
-    _yearFilter = DateTime.now().year;
+    // Show all leave requests until the user applies a year filter.
+    _yearFilter = null;
     _requests = _load();
     WidgetsBinding.instance.addObserver(this);
     NotificationService.leaveDecisionVersion
@@ -119,7 +120,7 @@ class _LeaveScreenState extends State<LeaveScreen> with WidgetsBindingObserver {
                   Expanded(
                     child: OutlinedButton(
                       onPressed: () {
-                        draftYear = DateTime.now().year;
+                        draftYear = null;
                         Navigator.of(sheetContext).pop(true);
                       },
                       child: const Text('Clear'),
@@ -537,7 +538,7 @@ class _LeaveScreenState extends State<LeaveScreen> with WidgetsBindingObserver {
         actions: [
           IconButton(
             icon: Badge(
-              isLabelVisible: _yearFilter != DateTime.now().year,
+              isLabelVisible: _yearFilter != null,
               child: const Icon(Icons.filter_alt_outlined),
             ),
             tooltip: 'Filter leave requests',
@@ -600,17 +601,17 @@ class _LeaveScreenState extends State<LeaveScreen> with WidgetsBindingObserver {
                               : 'No leave requests for $_yearFilter',
                           message: _yearFilter == null
                               ? 'Submit a leave request anytime and track approval status and day-wise details here.'
-                              : 'Try selecting another year or reset the filter to the current year.',
+                              : 'Try another year or clear the year filter to show all requests.',
                           actionLabel: _yearFilter == null
                               ? 'Apply for leave'
-                              : 'Reset filter',
+                              : 'Clear filter',
                           actionIcon: _yearFilter == null
                               ? Icons.add_rounded
                               : Icons.filter_alt_off_outlined,
                           onAction: _yearFilter == null
                               ? _openApplyLeaveSheet
                               : () async => setState(
-                                  () => _yearFilter = DateTime.now().year),
+                                  () => _yearFilter = null),
                         )
                       else
                         ...visibleItems.map((item) {
