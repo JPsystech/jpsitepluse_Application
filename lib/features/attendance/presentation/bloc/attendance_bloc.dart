@@ -103,6 +103,9 @@ class AttendanceBloc extends Bloc<AttendanceEvent, AttendanceState> {
   Future<void> _onPunchInRequested(
       PunchInRequested event, Emitter<AttendanceState> emit) async {
     emit(AttendanceLoading());
+    final punchId = event.clientPunchId ?? const Uuid().v4();
+    final punchTime = event.clientPunchTimeIso ?? DateTime.now().toUtc().toIso8601String();
+    double? resolvedLat, resolvedLng, resolvedAccuracy;
     try {
       double lat = event.lat ?? 0;
       double lng = event.lng ?? 0;
@@ -122,6 +125,16 @@ class AttendanceBloc extends Bloc<AttendanceEvent, AttendanceState> {
         }
       }
 
+      resolvedLat = lat;
+      resolvedLng = lng;
+      resolvedAccuracy = accuracyM;
+      if (await OfflinePunchQueue().count() > 0) {
+        await OfflinePunchQueue().add(OfflinePunch(clientPunchId: punchId, type: OfflinePunchType.inPunch, clientPunchTimeIso: punchTime, lat: lat, lng: lng, accuracyM: accuracyM, projectId: event.projectId, exceptionReason: event.exceptionReason));
+        await PersistentBackgroundTrackingService.startTracking();
+        emit(const PunchOfflineQueued());
+        return;
+      }
+
       final battery = await _readBatteryStatus();
       final response = await _repository.punchIn(
         lat: lat,
@@ -129,8 +142,8 @@ class AttendanceBloc extends Bloc<AttendanceEvent, AttendanceState> {
         accuracyM: accuracyM,
         exceptionReason: event.exceptionReason,
         projectId: event.projectId,
-        clientPunchId: event.clientPunchId,
-        clientPunchTimeIso: event.clientPunchTimeIso,
+        clientPunchId: punchId,
+        clientPunchTimeIso: punchTime,
         isOffline: event.isOffline,
         batteryPercent: battery.percent,
         isCharging: battery.isCharging,
@@ -143,11 +156,13 @@ class AttendanceBloc extends Bloc<AttendanceEvent, AttendanceState> {
     } catch (e) {
       final isOffline = ErrorHandler.isOfflineError(e);
       if (isOffline) {
-        final loc = await resolveLocationPublic().catchError((_) => (lat: 0.0, lng: 0.0, accuracyM: 0.0));
+        final loc = resolvedLat != null && resolvedLng != null
+            ? (lat: resolvedLat, lng: resolvedLng, accuracyM: resolvedAccuracy ?? 0.0)
+            : await resolveLocationPublic().catchError((_) => (lat: 0.0, lng: 0.0, accuracyM: 0.0));
         await OfflinePunchQueue().add(OfflinePunch(
-          clientPunchId: event.clientPunchId ?? const Uuid().v4(),
+          clientPunchId: punchId,
           type: OfflinePunchType.inPunch,
-          clientPunchTimeIso: event.clientPunchTimeIso ?? DateTime.now().toUtc().toIso8601String(),
+          clientPunchTimeIso: punchTime,
           lat: event.lat ?? loc.lat,
           lng: event.lng ?? loc.lng,
           accuracyM: event.accuracyM ?? loc.accuracyM,
@@ -166,6 +181,9 @@ class AttendanceBloc extends Bloc<AttendanceEvent, AttendanceState> {
   Future<void> _onPunchOutRequested(
       PunchOutRequested event, Emitter<AttendanceState> emit) async {
     emit(AttendanceLoading());
+    final punchId = event.clientPunchId ?? const Uuid().v4();
+    final punchTime = event.clientPunchTimeIso ?? DateTime.now().toUtc().toIso8601String();
+    double? resolvedLat, resolvedLng, resolvedAccuracy;
     try {
       double lat = event.lat ?? 0;
       double lng = event.lng ?? 0;
@@ -185,6 +203,16 @@ class AttendanceBloc extends Bloc<AttendanceEvent, AttendanceState> {
         }
       }
 
+      resolvedLat = lat;
+      resolvedLng = lng;
+      resolvedAccuracy = accuracyM;
+      if (await OfflinePunchQueue().count() > 0) {
+        await OfflinePunchQueue().add(OfflinePunch(clientPunchId: punchId, type: OfflinePunchType.outPunch, clientPunchTimeIso: punchTime, lat: lat, lng: lng, accuracyM: accuracyM, remarks: event.remarks, exceptionReason: event.exceptionReason));
+        await PersistentBackgroundTrackingService.stopTracking();
+        emit(const PunchOfflineQueued());
+        return;
+      }
+
       final battery = await _readBatteryStatus();
       final response = await _repository.punchOut(
         lat: lat,
@@ -192,8 +220,8 @@ class AttendanceBloc extends Bloc<AttendanceEvent, AttendanceState> {
         accuracyM: accuracyM,
         exceptionReason: event.exceptionReason,
         remarks: event.remarks,
-        clientPunchId: event.clientPunchId,
-        clientPunchTimeIso: event.clientPunchTimeIso,
+        clientPunchId: punchId,
+        clientPunchTimeIso: punchTime,
         isOffline: event.isOffline,
         batteryPercent: battery.percent,
         isCharging: battery.isCharging,
@@ -203,11 +231,13 @@ class AttendanceBloc extends Bloc<AttendanceEvent, AttendanceState> {
     } catch (e) {
       final isOffline = ErrorHandler.isOfflineError(e);
       if (isOffline) {
-        final loc = await resolveLocationPublic().catchError((_) => (lat: 0.0, lng: 0.0, accuracyM: 0.0));
+        final loc = resolvedLat != null && resolvedLng != null
+            ? (lat: resolvedLat, lng: resolvedLng, accuracyM: resolvedAccuracy ?? 0.0)
+            : await resolveLocationPublic().catchError((_) => (lat: 0.0, lng: 0.0, accuracyM: 0.0));
         await OfflinePunchQueue().add(OfflinePunch(
-          clientPunchId: event.clientPunchId ?? const Uuid().v4(),
+          clientPunchId: punchId,
           type: OfflinePunchType.outPunch,
-          clientPunchTimeIso: event.clientPunchTimeIso ?? DateTime.now().toUtc().toIso8601String(),
+          clientPunchTimeIso: punchTime,
           lat: event.lat ?? loc.lat,
           lng: event.lng ?? loc.lng,
           accuracyM: event.accuracyM ?? loc.accuracyM,

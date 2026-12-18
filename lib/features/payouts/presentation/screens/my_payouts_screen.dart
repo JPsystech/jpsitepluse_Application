@@ -19,7 +19,7 @@ class MyPayoutsScreen extends StatefulWidget {
 
 class _MyPayoutsScreenState extends State<MyPayoutsScreen> {
   static const _downloadsChannel = MethodChannel('com.jpsystech.sitepluse/downloads');
-  late Future<({Map<String, dynamic>? estimate, List<dynamic> history})> _data;
+  late Future<({Map<String, dynamic>? estimate, List<dynamic> history, String? estimateError})> _data;
   int? _yearFilter;
   final Set<String> _expandedPayouts = <String>{};
 
@@ -30,7 +30,7 @@ class _MyPayoutsScreenState extends State<MyPayoutsScreen> {
     _data = _load();
   }
 
-  Future<({Map<String, dynamic>? estimate, List<dynamic> history})>
+  Future<({Map<String, dynamic>? estimate, List<dynamic> history, String? estimateError})>
       _load() async {
     final dio = await ApiClient.instance.dio;
     // Load sequentially so a failed estimate request does not leave the
@@ -38,12 +38,17 @@ class _MyPayoutsScreenState extends State<MyPayoutsScreen> {
     final historyResponse = await dio.get('/api/v1/engineer/payouts');
 
     Map<String, dynamic>? estimate;
+    String? estimateError;
     try {
       final response = await dio.get('/api/v1/engineer/payouts/estimate');
       estimate = Map<String, dynamic>.from(response.data as Map);
       debugPrint('[Payouts] Estimate response: $estimate');
     } on DioException catch (error) {
-      if (error.response?.statusCode != 404) rethrow;
+      if (error.response?.statusCode == 409) {
+        estimateError = ErrorHandler.handle(error).userMessage;
+      } else if (error.response?.statusCode != 404) {
+        rethrow;
+      }
       // A 404 here is a valid business state: no payable, approved
       // attendance exists for the selected wage month yet.
       debugPrint('[Payouts] No payout estimate available yet.');
@@ -54,6 +59,7 @@ class _MyPayoutsScreenState extends State<MyPayoutsScreen> {
     return (
       estimate: estimate,
       history: histData,
+      estimateError: estimateError,
     );
   }
 
@@ -420,7 +426,7 @@ class _MyPayoutsScreenState extends State<MyPayoutsScreen> {
               Map<String, dynamic>.from(item as Map)['wage_month']?.toString() ?? '',
             );
             if (wageMonth == null ||
-                (wageMonth.year == now.year && wageMonth.month == now.month)) {
+                (estimate != null && wageMonth.year == now.year && wageMonth.month == now.month)) {
               return false;
             }
             return _yearFilter == null || wageMonth.year == _yearFilter;
@@ -501,7 +507,7 @@ class _MyPayoutsScreenState extends State<MyPayoutsScreen> {
                           ),
                           const SizedBox(height: 6),
                           Text(
-                            'Your payout will appear after at least one completed shift is payroll-approved.',
+                            data.estimateError ?? 'Your payout will appear after at least one completed shift is payroll-approved.',
                             style: textTheme.bodySmall?.copyWith(
                               color: cs.onSurfaceVariant,
                             ),

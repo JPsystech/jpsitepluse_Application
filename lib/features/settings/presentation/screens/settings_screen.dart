@@ -380,6 +380,10 @@ class _SyncOfflineDataSheetState extends State<_SyncOfflineDataSheet> {
           const SnackBar(content: Text("All offline data synced successfully!")),
         );
         Navigator.of(context).pop();
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text("Some offline data is still pending. Check your connection and contact your administrator if it does not sync.")),
+        );
       }
     }
   }

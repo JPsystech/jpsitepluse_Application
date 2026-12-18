@@ -25,6 +25,16 @@ class IstTime {
     return "$h:$m";
   }
 
+  static String formatPunchTime(String? value) {
+    if (value == null) return '-';
+    final parsed = DateTime.tryParse(value);
+    if (parsed == null) return value;
+    final time = toIst(parsed);
+    final hour = (time.hour % 12 == 0 ? 12 : time.hour % 12).toString().padLeft(2, '0');
+    final minute = time.minute.toString().padLeft(2, '0');
+    return '$hour:$minute ${time.hour < 12 ? 'AM' : 'PM'}';
+  }
+
   static String formatDateTime(DateTime dt) {
     final v = toIst(dt);
     final formatter = DateFormat("${AppConfig.dateFormat} HH:mm");

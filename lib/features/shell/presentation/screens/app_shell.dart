@@ -11,6 +11,7 @@ import "package:sitepulse_engineer/core/network/network_info.dart";
 import "package:sitepulse_engineer/shared/models/auth_session.dart";
 import "package:sitepulse_engineer/core/router/app_routes.dart";
 import "package:sitepulse_engineer/core/services/offline_punch_sync_service.dart";
+import "package:sitepulse_engineer/core/services/offline_punch_queue.dart";
 import "package:sitepulse_engineer/core/services/offline_timesheet_sync_service.dart";
 import "package:sitepulse_engineer/core/services/persistent_background_tracking_service.dart";
 import "package:sitepulse_engineer/core/services/mobile_policy_service.dart";
@@ -84,7 +85,9 @@ class _AppShellViewState extends State<_AppShellView>
   Timer? _offlineSyncTimer;
   Timer? _trackingWarningTimer;
   StreamSubscription<List<ConnectivityResult>>? _networkStatusSubscription;
+  StreamSubscription<void>? _punchAddedSubscription;
   String? _offlineSyncToken;
+  void Function()? _runOfflineSync;
   String? _referralBadgeEngineerId;
   late final NetworkInfo _networkInfo;
   bool _isOffline = false;
@@ -103,8 +106,15 @@ class _AppShellViewState extends State<_AppShellView>
     _networkInfo = NetworkInfoImpl(Connectivity());
     _checkNetworkStatus();
     _networkStatusSubscription = _networkInfo.onConnectivityChanged.listen(
-      (results) => _setOffline(results.contains(ConnectivityResult.none)),
+      (results) {
+        final offline = results.isEmpty || results.every((r) => r == ConnectivityResult.none);
+        _setOffline(offline);
+        if (!offline) _runOfflineSync?.call();
+      },
     );
+    _punchAddedSubscription = OfflinePunchQueue.onPunchAdded.listen((_) {
+      if (!_isOffline) _runOfflineSync?.call();
+    });
     _trackingWarningTimer = Timer.periodic(const Duration(minutes: 1), (_) {
       unawaited(_refreshBatteryOptimizationWarning());
     });
@@ -131,6 +141,7 @@ class _AppShellViewState extends State<_AppShellView>
     _offlineSyncTimer?.cancel();
     _trackingWarningTimer?.cancel();
     _networkStatusSubscription?.cancel();
+    _punchAddedSubscription?.cancel();
     super.dispose();
   }
 
@@ -143,6 +154,7 @@ class _AppShellViewState extends State<_AppShellView>
       unawaited(RequiredDocumentsStore.refresh(
           token: (SessionStore.current?.token ?? "").trim()));
       _checkNetworkStatus();
+      _runOfflineSync?.call();
     }
   }
 
@@ -210,6 +222,7 @@ class _AppShellViewState extends State<_AppShellView>
       documentSvc.sync(token: token);
     }
 
+    _runOfflineSync = runOnce;
     runOnce();
     _offlineSyncTimer =
         Timer.periodic(const Duration(seconds: 25), (_) => runOnce());
@@ -273,6 +286,15 @@ class _AppShellViewState extends State<_AppShellView>
                   body: Column(
                     children: [
                       if (_isOffline) const _NoInternetBanner(),
+                      ValueListenableBuilder<bool>(
+                        valueListenable: OfflinePunchSyncService.needsReview,
+                        builder: (context, needsReview, _) => needsReview
+                            ? const MaterialBanner(
+                                content: Text('An offline attendance entry could not sync. Your data is saved on this phone. Contact your administrator.'),
+                                actions: [SizedBox.shrink()],
+                              )
+                            : const SizedBox.shrink(),
+                      ),
                       if (_isBatteryOptimizationRestricted)
                         _BatteryOptimizationBanner(
                           onOpenSettings: _openBatterySettings,

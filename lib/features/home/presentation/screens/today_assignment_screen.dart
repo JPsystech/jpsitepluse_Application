@@ -1369,7 +1369,9 @@ class _TodayAssignmentScreenViewState extends State<TodayAssignmentScreenView> {
             height: 76,
             child: Center(
               child: Text(
-                'Expected payout is unavailable.',
+                snapshot.hasError
+                    ? ErrorHandler.handle(snapshot.error).userMessage
+                    : 'Expected payout is unavailable.',
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       color: cs.onSurfaceVariant,
                     ),
@@ -2390,7 +2392,7 @@ class _PunchSummaryCardState extends State<_PunchSummaryCard> {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    widget.punchInTimeStr ?? "-",
+                    IstTime.formatPunchTime(widget.punchInTimeStr),
                     style: TextStyle(
                         fontWeight: FontWeight.w900,
                         fontSize: 12,
@@ -2457,7 +2459,7 @@ class _PunchSummaryCardState extends State<_PunchSummaryCard> {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    widget.punchOutTimeStr ?? "-",
+                    IstTime.formatPunchTime(widget.punchOutTimeStr),
                     style: TextStyle(
                         fontWeight: FontWeight.w900,
                         fontSize: 12,

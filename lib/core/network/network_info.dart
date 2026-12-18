@@ -13,7 +13,7 @@ class NetworkInfoImpl implements NetworkInfo {
   @override
   Future<bool> get isConnected async {
     final results = await connectivity.checkConnectivity();
-    return !results.contains(ConnectivityResult.none);
+    return results.any((result) => result != ConnectivityResult.none);
   }
 
   @override

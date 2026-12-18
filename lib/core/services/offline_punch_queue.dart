@@ -1,4 +1,5 @@
 import "dart:convert";
+import "dart:async";
 
 import "package:shared_preferences/shared_preferences.dart";
 import "package:sitepulse_engineer/core/services/mobile_policy_service.dart";
@@ -71,6 +72,21 @@ class OfflinePunch {
 
 class OfflinePunchQueue {
   static const String _key = "offline_punch_queue_v1";
+  static Future<void> _pendingWrite = Future.value();
+  static final StreamController<void> _added = StreamController<void>.broadcast();
+  static Stream<void> get onPunchAdded => _added.stream;
+
+  Future<T> _withWriteLock<T>(Future<T> Function() action) async {
+    final previous = _pendingWrite;
+    final done = Completer<void>();
+    _pendingWrite = done.future;
+    await previous;
+    try {
+      return await action();
+    } finally {
+      done.complete();
+    }
+  }
 
   Future<String?> _readRaw() async {
     final encrypted = await EncryptedFileStore.read(_key);
@@ -126,7 +142,7 @@ class OfflinePunchQueue {
     return items.any((p) => p.type == OfflinePunchType.outPunch);
   }
 
-  Future<void> add(OfflinePunch punch) async {
+  Future<void> add(OfflinePunch punch) => _withWriteLock(() async {
     await MobilePolicyService.loadCached();
     final items = await list();
     final exists = items.any(
@@ -135,24 +151,27 @@ class OfflinePunchQueue {
     items.add(punch);
     items.sort((a, b) => a.clientPunchTimeIso.compareTo(b.clientPunchTimeIso));
     final maxItems = MobilePolicyService.current.offlinePunchQueueMaxItems;
-    final trimmed = items.length > maxItems
-        ? items.sublist(items.length - maxItems)
-        : items;
-    await _writeRaw(jsonEncode(trimmed.map((e) => e.toJson()).toList()));
-  }
+    // Never discard unsynced attendance. Preserve it even if the configured
+    // limit is exceeded so an administrator can resolve a blocked sync.
+    if (items.length > maxItems) {
+      print("Offline punch queue exceeds its configured limit; retaining all punches.");
+    }
+    await _writeRaw(jsonEncode(items.map((e) => e.toJson()).toList()));
+    _added.add(null);
+  });
 
   Future<void> remove(
-      {required String clientPunchId, required OfflinePunchType type}) async {
+      {required String clientPunchId, required OfflinePunchType type}) => _withWriteLock(() async {
     final items = await list();
     final next = items
         .where((p) => !(p.clientPunchId == clientPunchId && p.type == type))
         .toList();
     await _writeRaw(jsonEncode(next.map((e) => e.toJson()).toList()));
-  }
+  });
 
-  Future<void> clear() async {
+  Future<void> clear() => _withWriteLock(() async {
     await EncryptedFileStore.delete(_key);
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_key);
-  }
+  });
 }
